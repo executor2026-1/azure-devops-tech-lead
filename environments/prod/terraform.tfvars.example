@@ -1,0 +1,37 @@
+# Copy to terraform.tfvars and adjust. Never commit real values.
+# PROD is applied only from CI, after GitHub Environment approval.
+
+prefix      = "tlead"
+environment = "prod"
+location    = "westeurope"
+
+# Created by bootstrap/terraform and shared/terraform.
+resource_group_name          = "tlead-prod-rg"
+identity_name                = "tlead-prod-id"
+identity_resource_group_name = "tlead-prod-rg"
+acr_name                     = "tleadacr"
+acr_resource_group_name      = "tlead-shared-rg"
+
+# Empty means <shared-acr>/api:<image_tag>. CI overrides image_tag with the
+# commit SHA. Until a real image is pushed, PROD will not start - by design:
+# PROD must never run an unverified image.
+container_image = ""
+
+# PLACEHOLDER: confirm the real listening port with the application team.
+target_port = 8080
+
+cpu          = 0.5
+memory       = "1Gi"
+min_replicas = 1
+max_replicas = 5
+
+# PROD keeps history and protects against accidental purge.
+kv_purge_protection           = true
+kv_soft_delete_retention_days = 90
+log_retention_days            = 90
+log_daily_quota_gb            = 5
+
+# Secrets are referenced by name only; values live in Key Vault.
+# key_vault_secrets = {
+#   DATABASE_PASSWORD = "database-password"
+# }

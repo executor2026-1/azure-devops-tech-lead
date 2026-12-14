@@ -1,0 +1,37 @@
+# Copy to terraform.tfvars and adjust. Never commit real values.
+
+prefix      = "tlead"
+environment = "dev"
+location    = "westeurope"
+
+# Created by bootstrap/terraform and shared/terraform.
+resource_group_name           = "tlead-dev-rg"
+identity_name                 = "tlead-dev-id"
+identity_resource_group_name  = "tlead-dev-rg"
+acr_name                      = "tleadacr"
+acr_resource_group_name       = "tlead-shared-rg"
+
+# PLACEHOLDER: publicly pullable sample image so that DEV is deployable before
+# the real API image exists. Replace with the shared registry once CI pushes it:
+#   container_image = "tleadacr.azurecr.io/api:<sha>"
+container_image = "mcr.microsoft.com/azuredocs/containerapps-helloworld:latest"
+
+# PLACEHOLDER: confirm the real listening port with the application team.
+target_port = 8080
+
+cpu          = 0.5
+memory       = "1Gi"
+min_replicas = 0
+max_replicas = 3
+
+# Purge protection stays ON even in DEV: a deleted vault must be recoverable.
+# A deleted vault name stays reserved for the retention window below.
+kv_purge_protection            = true
+kv_soft_delete_retention_days  = 7
+log_retention_days             = 30
+log_daily_quota_gb             = 1
+
+# Secrets are referenced by name only; values live in Key Vault.
+# key_vault_secrets = {
+#   DATABASE_PASSWORD = "database-password"
+# }

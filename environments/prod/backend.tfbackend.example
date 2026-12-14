@@ -1,0 +1,7 @@
+# Copy to backend.tfbackend (gitignored) or pass the same values via -backend-config flags.
+# The state key is what separates PROD from DEV state.
+resource_group_name  = "tlead-tfstate-rg"
+storage_account_name = "tleadtfstate<unique-suffix>"
+container_name       = "tfstate"
+key                  = "prod.tfstate"
+use_azuread_auth     = true
