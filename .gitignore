@@ -1,0 +1,41 @@
+# Terraform working files
+**/.terraform/*
+*.tfstate
+*.tfstate.*
+*.tfstate.backup
+*.tfplan
+tfplan
+crash.log
+crash.*.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+.terraform.tfstate.lock.info
+.terraformrc
+terraform.rc
+
+# Backend / variable files that may contain environment-specific or sensitive values
+*.tfbackend
+backend.hcl
+*.auto.tfvars
+terraform.tfvars
+!terraform.tfvars.example
+
+# Plan artifacts and generated summaries
+*.plan.json
+plan-summary-*.md
+
+# Local secrets
+.env
+.env.*
+*.pem
+*.key
+*.pfx
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
