@@ -1,0 +1,108 @@
+name: Terraform Validate
+
+# Static validation only. This workflow must never require Azure credentials:
+# it is the gate that runs on every pull request and every development push,
+# including from forks.
+
+on:
+  pull_request:
+    paths:
+      - "**.tf"
+      - "**.tfvars"
+      - "**.tfbackend"
+      - "bootstrap/**"
+      - "modules/**"
+      - "environments/**"
+      - "shared/**"
+      - "scripts/**"
+      - ".github/workflows/terraform-validate.yml"
+  push:
+    branches-ignore:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: validate-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  TF_IN_AUTOMATION: "true"
+  TF_INPUT: "false"
+
+jobs:
+  fmt:
+    name: Format check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - id: tfversion
+        name: Resolve pinned Terraform version
+        run: echo "version=$(cat .terraform-version)" >>"$GITHUB_OUTPUT"
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
+        with:
+          terraform_version: ${{ steps.tfversion.outputs.version }}
+          terraform_wrapper: false
+      - name: terraform fmt -check
+        run: terraform fmt -recursive -check -diff
+
+  validate:
+    name: Validate (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: bootstrap
+            dir: bootstrap/terraform
+          - name: shared
+            dir: shared/terraform
+          - name: dev
+            dir: environments/dev
+          - name: prod
+            dir: environments/prod
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - id: tfversion
+        name: Resolve pinned Terraform version
+        run: echo "version=$(cat .terraform-version)" >>"$GITHUB_OUTPUT"
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
+        with:
+          terraform_version: ${{ steps.tfversion.outputs.version }}
+          terraform_wrapper: false
+      - name: terraform init (no backend, no credentials)
+        working-directory: ${{ matrix.dir }}
+        run: |
+          terraform init -backend=false -input=false -no-color -lockfile=readonly
+          terraform validate -no-color
+
+  security:
+    name: Static security scan (Checkov)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: bridgecrewio/checkov-action@172e92467db810283fc976574dcdd08a704bc432 # v12
+        with:
+          directory: .
+          framework: terraform
+          config_file: .checkov.yaml
+          output_format: cli,sarif
+          output_file_path: console,checkov.sarif
+          soft_fail: false
+      - name: Upload SARIF
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: checkov-sarif
+          path: checkov.sarif
+          if-no-files-found: warn
+          retention-days: 7
+
+  apply-guard:
+    name: Apply workflows must not plan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Guard apply workflows
+        run: bash scripts/guard-apply-workflows.sh

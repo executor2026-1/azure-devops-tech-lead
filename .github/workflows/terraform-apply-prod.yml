@@ -1,0 +1,197 @@
+name: Terraform Apply (prod)
+
+# Production deployment of the exact plan reviewed in the pull request.
+#
+# Two gates, both mandatory:
+#   1. Pull request review + branch protection (protects the merge).
+#   2. GitHub Environment `prod` approval with one required reviewer
+#      (protects the apply). They are not interchangeable.
+#
+# Trigger is manual on purpose: an infrastructure change to PROD must be a
+# deliberate decision taken after the merge, not a side effect of it.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apply-prod
+  cancel-in-progress: false
+
+env:
+  ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+  ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+  ARM_USE_OIDC: "true"
+  ARM_USE_AZUREAD: "true"
+  TF_IN_AUTOMATION: "true"
+  TF_INPUT: "false"
+  TF_STATE_RG: ${{ vars.TF_STATE_RG }}
+  TF_STATE_SA: ${{ vars.TF_STATE_SA }}
+  TF_STATE_CONTAINER: ${{ vars.TF_STATE_CONTAINER }}
+  ENV_NAME: prod
+  WORKDIR: environments/prod
+  BACKEND_KEY: prod.tfstate
+  RESOURCE_GROUP: ${{ vars.TF_PROD_RESOURCE_GROUP }}
+  PREFIX: ${{ vars.TF_PREFIX || 'tlead' }}
+  AZURE_LOCATION: ${{ vars.AZURE_LOCATION || 'westeurope' }}
+  ACR_NAME: ${{ vars.TF_ACR_NAME || 'tleadacr' }}
+  ACR_RESOURCE_GROUP: ${{ vars.TF_SHARED_RESOURCE_GROUP }}
+  GH_TOKEN: ${{ github.token }}
+  PLAN_MAX_AGE_HOURS: "24"
+
+jobs:
+  verify:
+    name: Verify reviewed plan
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      artifact_name: ${{ steps.resolve.outputs.artifact_name }}
+      run_id: ${{ steps.resolve.outputs.run_id }}
+      tree_sha: ${{ steps.resolve.outputs.tree_sha }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Resolve plan artifact for this git tree
+        id: resolve
+        run: |
+          set -euo pipefail
+          tree_sha=$(git rev-parse 'HEAD^{tree}')
+          echo "tree_sha=${tree_sha}" >>"$GITHUB_OUTPUT"
+          bash scripts/resolve-plan.sh --env "${ENV_NAME}" --tree-sha "${tree_sha}"
+
+      - name: Download reviewed plan
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ${{ steps.resolve.outputs.artifact_name }}
+          run-id: ${{ steps.resolve.outputs.run_id }}
+          github-token: ${{ github.token }}
+          path: plan
+
+      - id: tfversion
+        name: Resolve pinned Terraform version
+        run: echo "version=$(cat .terraform-version)" >>"$GITHUB_OUTPUT"
+
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
+        with:
+          terraform_version: ${{ steps.tfversion.outputs.version }}
+          terraform_wrapper: false
+
+      - name: Verify plan integrity, environment, tree and age
+        run: |
+          set -euo pipefail
+          bash scripts/verify-plan.sh \
+            --dir plan --env "${ENV_NAME}" --backend-key "${BACKEND_KEY}" \
+            --max-age-hours "${PLAN_MAX_AGE_HOURS}"
+          cat plan/summary.md >>"$GITHUB_STEP_SUMMARY"
+
+  apply:
+    name: Apply reviewed plan to PROD
+    needs: verify
+    runs-on: ubuntu-latest
+    # Human approval gate. Requires the `prod` environment to be configured with
+    # required reviewers (see docs/deployment.md).
+    environment: prod
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Download the approved plan
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ${{ needs.verify.outputs.artifact_name }}
+          run-id: ${{ needs.verify.outputs.run_id }}
+          github-token: ${{ github.token }}
+          path: plan
+
+      - id: tfversion
+        name: Resolve pinned Terraform version
+        run: echo "version=$(cat .terraform-version)" >>"$GITHUB_OUTPUT"
+
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
+        with:
+          terraform_version: ${{ steps.tfversion.outputs.version }}
+          terraform_wrapper: false
+
+      # Re-verified after approval: the artifact is not trusted just because the
+      # verify job passed.
+      - name: Re-verify plan integrity, environment, tree and age
+        run: |
+          set -euo pipefail
+          bash scripts/verify-plan.sh \
+            --dir plan --env "${ENV_NAME}" --backend-key "${BACKEND_KEY}" \
+            --max-age-hours "${PLAN_MAX_AGE_HOURS}"
+          {
+            echo "### Applying reviewed PROD plan"
+            echo
+            echo "- plan run: \`${{ needs.verify.outputs.run_id }}\`"
+            echo "- git tree: \`${{ needs.verify.outputs.tree_sha }}\`"
+            echo "- commit: \`${{ github.sha }}\`"
+            echo
+            cat plan/summary.md
+          } >>"$GITHUB_STEP_SUMMARY"
+
+      - name: Azure login (PROD identity)
+        uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID_PROD }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Export Terraform variables
+        run: |
+          set -euo pipefail
+          {
+            echo "TF_VAR_subscription_id=${ARM_SUBSCRIPTION_ID}"
+            echo "TF_VAR_prefix=${PREFIX}"
+            echo "TF_VAR_environment=${ENV_NAME}"
+            echo "TF_VAR_location=${AZURE_LOCATION}"
+            echo "TF_VAR_resource_group_name=${RESOURCE_GROUP}"
+            echo "TF_VAR_identity_name=${PREFIX}-${ENV_NAME}-id"
+            echo "TF_VAR_identity_resource_group_name=${RESOURCE_GROUP}"
+            echo "TF_VAR_acr_name=${ACR_NAME}"
+            echo "TF_VAR_acr_resource_group_name=${ACR_RESOURCE_GROUP}"
+          } >>"$GITHUB_ENV"
+
+      - name: terraform init (remote state)
+        working-directory: ${{ env.WORKDIR }}
+        run: |
+          terraform init -input=false -no-color -lockfile=readonly \
+            -backend-config="resource_group_name=${TF_STATE_RG}" \
+            -backend-config="storage_account_name=${TF_STATE_SA}" \
+            -backend-config="container_name=${TF_STATE_CONTAINER}" \
+            -backend-config="key=${BACKEND_KEY}" \
+            -backend-config="use_azuread_auth=true"
+
+      - name: terraform apply (approved plan, no re-plan)
+        working-directory: ${{ env.WORKDIR }}
+        run: |
+          set -euo pipefail
+          if ! terraform apply -input=false -no-color "${GITHUB_WORKSPACE}/plan/tfplan" >apply.log 2>&1; then
+            echo "::error::terraform apply failed"
+            tail -60 apply.log
+            exit 1
+          fi
+          grep -E '^(Apply complete|Outputs:)' apply.log || true
+
+      - name: Deployment smoke check
+        working-directory: ${{ env.WORKDIR }}
+        run: |
+          set -euo pipefail
+          app=$(terraform output -raw container_app_name)
+          rg=$(terraform output -raw resource_group_name)
+          state=$(az containerapp show --name "$app" --resource-group "$rg" \
+            --query properties.provisioningState -o tsv)
+          echo "Container App ${app} provisioningState=${state}"
+          az containerapp revision list --name "$app" --resource-group "$rg" \
+            --query "[?properties.active].{revision:name,state:properties.runningState}" -o table
+          [[ "$state" == "Succeeded" ]] || {
+            echo "::error::Container App ${app} is not in Succeeded state (${state})."
+            exit 1
+          }

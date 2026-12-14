@@ -1,0 +1,14 @@
+# Code owners
+
+# Workflow changes grant or change permissions, so a single engineer must not be
+# able to approve them alone. Fill in real GitHub handles before enabling
+# "Require review from Code Owners" in the branch protection ruleset.
+
+*                                   @devops-engineer-a @devops-engineer-b
+
+/.github/                           @devops-engineer-a @devops-engineer-b
+/modules/                           @devops-engineer-a @devops-engineer-b
+/bootstrap/                         @devops-engineer-a @devops-engineer-b
+/shared/                            @devops-engineer-a @devops-engineer-b
+/scripts/                           @devops-engineer-a @devops-engineer-b
+/docs/security.md                   @devops-engineer-a @devops-engineer-b

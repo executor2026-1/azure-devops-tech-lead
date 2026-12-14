@@ -1,0 +1,276 @@
+name: Terraform Plan
+
+# Generates the plan that human reviewers approve, and that is later applied
+# verbatim. The plan artifact is bound to (environment, git tree SHA), see
+# ADR-005 in docs/architecture.md.
+
+on:
+  pull_request:
+    paths:
+      - "**.tf"
+      - "**.tfvars"
+      - "bootstrap/**"
+      - "modules/**"
+      - "environments/**"
+      - "shared/**"
+      - "scripts/**"
+      - ".github/workflows/terraform-plan.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: plan-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+  ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+  ARM_USE_OIDC: "true"
+  ARM_USE_AZUREAD: "true"
+  TF_IN_AUTOMATION: "true"
+  TF_INPUT: "false"
+  TF_STATE_RG: ${{ vars.TF_STATE_RG }}
+  TF_STATE_SA: ${{ vars.TF_STATE_SA }}
+  TF_STATE_CONTAINER: ${{ vars.TF_STATE_CONTAINER }}
+
+jobs:
+  plan:
+    name: Plan (${{ matrix.env }})
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - env: dev
+            dir: environments/dev
+            backend_key: dev.tfstate
+            resource_group: ${{ vars.TF_DEV_RESOURCE_GROUP }}
+          - env: prod
+            dir: environments/prod
+            backend_key: prod.tfstate
+            resource_group: ${{ vars.TF_PROD_RESOURCE_GROUP }}
+          - env: shared
+            dir: shared/terraform
+            backend_key: shared.tfstate
+            resource_group: ${{ vars.TF_SHARED_RESOURCE_GROUP }}
+    env:
+      ENV_NAME: ${{ matrix.env }}
+      WORKDIR: ${{ matrix.dir }}
+      BACKEND_KEY: ${{ matrix.backend_key }}
+      RESOURCE_GROUP: ${{ matrix.resource_group }}
+      PREFIX: ${{ vars.TF_PREFIX || 'tlead' }}
+      AZURE_LOCATION: ${{ vars.AZURE_LOCATION || 'westeurope' }}
+      ACR_NAME: ${{ vars.TF_ACR_NAME || 'tleadacr' }}
+      ACR_RESOURCE_GROUP: ${{ vars.TF_SHARED_RESOURCE_GROUP }}
+      DEV_RESOURCE_GROUP: ${{ vars.TF_DEV_RESOURCE_GROUP }}
+      PROD_RESOURCE_GROUP: ${{ vars.TF_PROD_RESOURCE_GROUP }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Export environment-specific Terraform variables
+        run: |
+          set -euo pipefail
+          case "${ENV_NAME}" in
+            dev | prod)
+              {
+                echo "TF_VAR_subscription_id=${ARM_SUBSCRIPTION_ID}"
+                echo "TF_VAR_prefix=${PREFIX}"
+                echo "TF_VAR_environment=${ENV_NAME}"
+                echo "TF_VAR_location=${AZURE_LOCATION}"
+                echo "TF_VAR_resource_group_name=${RESOURCE_GROUP}"
+                echo "TF_VAR_identity_name=${PREFIX}-${ENV_NAME}-id"
+                echo "TF_VAR_identity_resource_group_name=${RESOURCE_GROUP}"
+                echo "TF_VAR_acr_name=${ACR_NAME}"
+                echo "TF_VAR_acr_resource_group_name=${ACR_RESOURCE_GROUP}"
+                echo "TF_VAR_image_tag=${IMAGE_TAG}"
+              } >>"$GITHUB_ENV"
+              ;;
+            shared)
+              {
+                echo "TF_VAR_subscription_id=${ARM_SUBSCRIPTION_ID}"
+                echo "TF_VAR_prefix=${PREFIX}"
+                echo "TF_VAR_location=${AZURE_LOCATION}"
+                echo "TF_VAR_shared_resource_group_name=${ACR_RESOURCE_GROUP}"
+                echo "TF_VAR_dev_resource_group_name=${DEV_RESOURCE_GROUP}"
+                echo "TF_VAR_prod_resource_group_name=${PROD_RESOURCE_GROUP}"
+                echo "TF_VAR_acr_name=${ACR_NAME}"
+              } >>"$GITHUB_ENV"
+              ;;
+            *)
+              echo "::error::Unsupported environment '${ENV_NAME}'"
+              exit 1
+              ;;
+          esac
+        env:
+          IMAGE_TAG: ${{ github.event.pull_request.head.sha }}
+
+      - name: Azure login (plan identity, read-only)
+        uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID_PLAN }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - id: tfversion
+        name: Resolve pinned Terraform version
+        run: echo "version=$(cat .terraform-version)" >>"$GITHUB_OUTPUT"
+
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
+        with:
+          terraform_version: ${{ steps.tfversion.outputs.version }}
+          terraform_wrapper: false
+
+      - name: terraform init (remote state)
+        working-directory: ${{ matrix.dir }}
+        run: |
+          terraform init -input=false -no-color -lockfile=readonly \
+            -backend-config="resource_group_name=${TF_STATE_RG}" \
+            -backend-config="storage_account_name=${TF_STATE_SA}" \
+            -backend-config="container_name=${TF_STATE_CONTAINER}" \
+            -backend-config="key=${BACKEND_KEY}" \
+            -backend-config="use_azuread_auth=true"
+
+      - name: terraform plan
+        working-directory: ${{ matrix.dir }}
+        run: |
+          set -euo pipefail
+          # The full plan output is written to a file and never printed:
+          # Terraform renders sensitive attribute values in plan output.
+          # Only the error excerpt is shown on failure.
+          if ! terraform plan -input=false -no-color -lock-timeout=5m -out=tfplan >plan.log 2>&1; then
+            echo "::error::terraform plan failed for ${ENV_NAME}"
+            grep -nE '(^│ *)?Error' plan.log | head -40 || true
+            exit 1
+          fi
+          grep -E '^Plan:' plan.log || true
+          terraform show -json tfplan >plan.json
+          python3 "${GITHUB_WORKSPACE}/scripts/plan-summary.py" plan.json "${ENV_NAME}" >summary.md
+          cat summary.md >>"$GITHUB_STEP_SUMMARY"
+
+      - id: meta
+        name: Write plan metadata
+        working-directory: ${{ matrix.dir }}
+        env:
+          PLAN_ENV: ${{ matrix.env }}
+          PLAN_BACKEND_KEY: ${{ matrix.backend_key }}
+          PLAN_RUN_ID: ${{ github.run_id }}
+          PLAN_RUN_ATTEMPT: ${{ github.run_attempt }}
+          PLAN_PR_NUMBER: ${{ github.event.pull_request.number }}
+          PLAN_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PLAN_BASE_REF: ${{ github.event.pull_request.base.ref }}
+          PLAN_MERGE_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          tree_sha=$(git rev-parse 'HEAD^{tree}')
+          echo "tree_sha=${tree_sha}" >>"$GITHUB_OUTPUT"
+          GIT_TREE_SHA="${tree_sha}" python3 - <<'PY'
+          import datetime
+          import hashlib
+          import json
+          import os
+          import subprocess
+
+          def sha256(path):
+              digest = hashlib.sha256()
+              with open(path, "rb") as handle:
+                  for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                      digest.update(chunk)
+              return digest.hexdigest()
+
+          metadata = {
+              "schema": 1,
+              "env": os.environ["PLAN_ENV"],
+              "backend_key": os.environ["PLAN_BACKEND_KEY"],
+              "repository": os.environ["GITHUB_REPOSITORY"],
+              "pr_number": int(os.environ["PLAN_PR_NUMBER"]),
+              "head_sha": os.environ["PLAN_HEAD_SHA"],
+              "merge_sha": os.environ["PLAN_MERGE_SHA"],
+              "tree_sha": os.environ["GIT_TREE_SHA"],
+              "base_ref": os.environ["PLAN_BASE_REF"],
+              "tf_version": subprocess.check_output(
+                  ["terraform", "version", "-json"], text=True
+              ).strip(),
+              "plan_sha256": sha256("tfplan"),
+              "run_id": int(os.environ["PLAN_RUN_ID"]),
+              "run_attempt": int(os.environ["PLAN_RUN_ATTEMPT"]),
+              "created_at": datetime.datetime.now(datetime.timezone.utc)
+              .replace(microsecond=0)
+              .isoformat()
+              .replace("+00:00", "Z"),
+          }
+          # terraform version -json is a JSON object; store just the version.
+          metadata["tf_version"] = json.loads(metadata["tf_version"])["terraform_version"]
+
+          with open("metadata.json", "w", encoding="utf-8") as handle:
+              json.dump(metadata, handle, indent=2, sort_keys=True)
+              handle.write("\n")
+          print(json.dumps(metadata, indent=2, sort_keys=True))
+          PY
+
+      - name: Upload reviewed plan artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: plan-${{ matrix.env }}-${{ steps.meta.outputs.tree_sha }}
+          path: |
+            ${{ matrix.dir }}/tfplan
+            ${{ matrix.dir }}/metadata.json
+            ${{ matrix.dir }}/summary.md
+          if-no-files-found: error
+          retention-days: 7
+
+  comment:
+    name: Publish plan summary to PR
+    needs: plan
+    if: always() && github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Download plan summaries
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: plan-*
+          path: plans
+
+      - name: Compose comment
+        run: |
+          set -euo pipefail
+          marker='<!-- terraform-plan-summary -->'
+          {
+            echo "$marker"
+            echo "### Terraform plan"
+            echo
+            if compgen -G "plans/*/summary.md" >/dev/null; then
+              for file in plans/*/summary.md; do
+                cat "$file"
+                echo
+              done
+            else
+              echo "> No plan summary was produced. Check the \`Terraform Plan\` job logs."
+            fi
+            echo "_Apply is gated on this exact plan (environment + git tree + 24h TTL for PROD)._"
+          } >comment.md
+          cat comment.md >>"$GITHUB_STEP_SUMMARY"
+
+      - name: Upsert pull request comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          marker='<!-- terraform-plan-summary -->'
+          existing=$(gh api --paginate "/repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments" \
+            --jq ".[] | select(.body | contains(\"${marker}\")) | .id" | head -n 1 || true)
+          if [[ -n "${existing}" ]]; then
+            gh api -X PATCH "/repos/${GITHUB_REPOSITORY}/issues/comments/${existing}" -F body=@comment.md >/dev/null
+            echo "Updated comment ${existing}"
+          else
+            gh api -X POST "/repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments" -F body=@comment.md >/dev/null
+            echo "Created plan summary comment"
+          fi
