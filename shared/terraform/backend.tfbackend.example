@@ -1,0 +1,6 @@
+# Copy to backend.tfbackend (gitignored) or pass the same values via -backend-config flags.
+resource_group_name  = "tlead-tfstate-rg"
+storage_account_name = "tleadtfstate<unique-suffix>"
+container_name       = "tfstate"
+key                  = "shared.tfstate"
+use_azuread_auth     = true
