@@ -19,6 +19,9 @@ on:
   push:
     branches-ignore:
       - main
+  # Allows validating the current state on demand (for example after changing
+  # .checkov.yaml or a provider version) without opening a pull request.
+  workflow_dispatch:
 
 permissions:
   contents: read
