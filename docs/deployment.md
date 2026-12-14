@@ -54,6 +54,36 @@ Setting up `prod`:
 3. Deployment branches → "Selected branches" → `main`.
 4. Settings → Environments → `dev` → no protection rules.
 
+### Current state of this repository (verified, not assumed)
+
+| Item | State |
+| --- | --- |
+| Environments `dev`, `prod` | created |
+| Required reviewer on `prod` | **not configured** |
+| Deployment branch policy on `prod` | **not configured** |
+
+Both protection rules were attempted through the API and rejected:
+
+```
+PUT /repos/.../environments/prod  {reviewers:[...]}
+-> 422 "Please ensure the billing plan supports the required reviewers protection rule"
+POST /repos/.../environments/prod/deployment-branch-policies
+-> 404
+```
+
+Required reviewers for environments are available on public repositories and on
+paid plans; this repository is **private on a free plan**. Consequences:
+
+- The assignment requirement "Production Apply must require GitHub Environment
+  approval" is **not satisfied** in this repository as it stands.
+- The workflow already declares `environment: prod`, so the moment a reviewer is
+  added (public repo, or plan upgrade) the gate becomes active with no code
+  change.
+- Until then the only human gate before a PROD apply is the manual
+  `workflow_dispatch` plus the reviewed pull request. That is weaker: one person
+  can merge and dispatch without a second pair of eyes. Treat PROD as
+  **not production-ready** until this is resolved (see `WORK_PLAN.md` T15).
+
 ### Branch protection / ruleset on `main`
 
 - Require a pull request before merging (1 approval, dismiss stale approvals).

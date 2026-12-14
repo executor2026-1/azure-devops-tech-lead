@@ -137,6 +137,7 @@ the hardening backlog (`WORK_PLAN.md`).
 | No private networking for Key Vault / CAE | Traffic stays on Microsoft backbone over TLS 1.2, but is not VNet-isolated | Private CAE + private endpoints on the backlog |
 | `Contributor` on the environment RG includes delete | A compromised PROD pipeline could delete PROD resources | Environment approval, branch protection, backup/DR on the backlog |
 | GitHub Environment approval is not a PR review | Reviewers could approve without reading the plan | The apply job prints the plan summary; the runbook requires the approver to be the second engineer |
+| Environment protection rules unavailable on the current plan | PROD apply has no enforced second-person approval; one person can merge and dispatch | Make the repository public or upgrade the plan, then add the required reviewer (`WORK_PLAN.md` T15). Until then PROD is not production-ready |
 
 ## 8. What this repository does **not** claim
 

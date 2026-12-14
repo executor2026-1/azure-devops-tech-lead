@@ -90,7 +90,8 @@ merge, dispatch, approve, apply.
 **Expected outcome.** PROD runs the same image as DEV, with stricter settings.
 
 **Acceptance criteria.**
-- `prod` environment enforces 1 required reviewer and `main`-only deployment.
+- `prod` environment enforces 1 required reviewer and `main`-only deployment
+  (blocked until T15 is resolved).
 - Apply used the plan artifact whose `tree_sha` equals `main`'s tree.
 - A tampered artifact and a >24h old artifact were both rejected in a drill.
 - PROD Key Vault has purge protection on and 90-day soft delete.
@@ -289,6 +290,29 @@ has not been provided, so **no review has been performed and none is claimed**.
 - Every checklist section answered.
 - Each comment has severity, reasoning and a concrete suggestion.
 - A follow-up list of accepted risks, if any, is agreed with the author.
+
+---
+
+## T15 — Restore the PROD approval gate (P0, A, 0.5 day)
+
+**Description.** GitHub rejected the `required reviewers` rule for the `prod`
+environment with HTTP 422 ("billing plan supports the required reviewers
+protection rule") and the deployment-branch-policy endpoint returned 404. Both
+environments exist, but `prod` currently has **no** protection rule, so the
+assignment requirement "Production Apply must require GitHub Environment
+approval" is not met.
+
+**Depends on:** a decision from the client: make the repository public, or move
+the account to a plan that supports environment protection rules.
+
+**Expected outcome.** `prod` has one required reviewer and `main`-only deployment
+branches; the workflow needs no change (it already declares `environment: prod`).
+
+**Acceptance criteria.**
+- `gh api /repos/<repo>/environments/prod` lists a `required_reviewers` rule.
+- A deployment attempt pauses until the reviewer approves (verified in a drill).
+- `docs/deployment.md` "Current state" table updated to the verified state.
+- Until this is done, PROD is explicitly treated as not production-ready.
 
 ---
 
