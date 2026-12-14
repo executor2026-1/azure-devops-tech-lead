@@ -1,0 +1,22 @@
+# Checkov configuration for the Terraform code base.
+#
+# Suppressions live next to the code as `#checkov:skip=<ID>:<reason>` comments.
+# Every suppression is intentional and mirrored in docs/security.md, so that a
+# reviewer can see why a control is not applied instead of guessing.
+#
+# Nothing is suppressed here globally: a global skip-check list hides findings in
+# future files. If you need to suppress a finding, do it at the resource.
+
+framework:
+  - terraform
+
+compact: true
+quiet: true
+
+# Generated provider binaries and module caches are not part of the code base.
+skip-path:
+  - .terraform
+
+# Exit code 1 on any finding. Accepting risk is done with a documented inline
+# suppression, never by letting the pipeline go green.
+soft-fail: false
