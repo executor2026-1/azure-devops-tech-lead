@@ -96,6 +96,12 @@ plane is Entra-only with no keys, and private endpoints are tracked in
 | Workflow permissions | Explicit `permissions:` per job; `id-token: write` only where OIDC is needed |
 | Workflow changes | `.github/CODEOWNERS` requires a DevOps reviewer |
 
+GitHub currently annotates the pinned `actions/checkout@v4` and
+`actions/upload-artifact@v4` SHAs with a Node.js 20 deprecation warning (they are
+executed on Node.js 24). The workflows pass, so the pins were not churned blindly:
+bumping a major version changes inputs, and the apply workflows cannot be verified
+without Azure. Upgrade is tracked in `WORK_PLAN.md` T16.
+
 ## 6. Static analysis: suppressions register
 
 Checkov runs with `soft_fail: false`, so the pipeline fails on any finding.

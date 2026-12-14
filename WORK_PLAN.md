@@ -316,6 +316,27 @@ branches; the workflow needs no change (it already declares `environment: prod`)
 
 ---
 
+## T16 — Upgrade pinned GitHub Actions majors (P3, A, 0.5 day)
+
+**Description.** The pinned `actions/checkout@v4`, `actions/upload-artifact@v4`
+and `actions/download-artifact@v4` SHAs trigger a Node.js 20 deprecation warning
+in CI. Newer majors exist (`checkout` v7, `upload-artifact` v7,
+`download-artifact` v8, `setup-terraform` v4, `azure/login` v3) but their inputs
+changed and the apply workflows cannot be exercised without Azure.
+
+**Depends on:** T1/T3 (a real environment to test apply paths).
+
+**Expected outcome.** All Actions pinned to current majors by commit SHA, no
+deprecation annotations.
+
+**Acceptance criteria.**
+- Each action's inputs re-read against its documentation before bumping.
+- `Terraform Validate` and one full DEV apply run green with the new pins.
+- `docs/security.md` §5 updated with the new SHAs and no deprecation warning in
+  the run summary.
+
+---
+
 ## Sequencing
 
 ```
