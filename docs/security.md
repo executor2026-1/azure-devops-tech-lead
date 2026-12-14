@@ -1,0 +1,148 @@
+# Security
+
+## 1. Principles
+
+1. **No long-lived credentials.** GitHub Actions authenticates to Azure with
+   OIDC → Workload Identity Federation. There is no client secret, no service
+   principal password, no storage account key, no PAT in the repository.
+2. **Least privilege by scope.** Every non-human permission is scoped to a
+   resource group or a single state blob. No subscription-scope assignment is
+   created for any pipeline.
+3. **Isolation by default.** DEV and PROD have separate identities, separate
+   Key Vaults, separate Log Analytics workspaces, separate resource groups and
+   separate state blobs. The DEV identity has no permission that reaches PROD.
+4. **Production is a deliberate act.** Merge review and environment approval are
+   separate gates; both are mandatory.
+5. **Anyone can audit it.** Permissions live in `bootstrap/terraform`, trust
+   subjects are visible in the code, and every static-analysis suppression
+   carries a written reason.
+
+## 2. Credential model
+
+| Actor | How it authenticates | Scope |
+| --- | --- | --- |
+| `gh-<repo>-plan` | GitHub OIDC, `sub = repo:<org>/<repo>:pull_request` | `Reader` on 3 RGs; blob contributor on 3 state blobs |
+| `gh-<repo>-dev` | GitHub OIDC, `sub = repo:<org>/<repo>:environment:dev` | `Contributor` + RBAC admin on `tlead-dev-rg`; `Reader` on shared RG; blob contributor on `dev.tfstate` |
+| `gh-<repo>-prod` | GitHub OIDC, `sub = repo:<org>/<repo>:environment:prod` | `Contributor` + RBAC admin on `tlead-prod-rg`; `Reader` on shared RG; blob contributor on `prod.tfstate` |
+| Container App runtime | User-assigned managed identity (`tlead-dev-id`, `tlead-prod-id`) | `AcrPull` on the registry; `Key Vault Secrets User` on its own vault |
+| Terraform backend | Same OIDC identity as the job | `Storage Blob Data Contributor` on its own state blob |
+| Bootstrap operator | Human `az login` | Subscription-level, one-time |
+
+`ARM_CLIENT_SECRET` is never set. The workflows set `ARM_USE_OIDC=true` and let
+`azure/login` exchange the GitHub token for a short-lived Azure access token.
+
+### Why three identities and not one
+
+The `sub` claim is the only discriminator. A single identity would let any
+workflow that can request a token reach any environment. With per-environment
+identities, the federated credential for PROD only accepts
+`environment:prod`, so a job must declare that GitHub Environment — the same
+environment that carries the required reviewer.
+
+### Repository settings that the code cannot enforce
+
+- Environments `dev` and `prod` must exist; `prod` must have **one required
+  reviewer** (see `docs/deployment.md`).
+- Fork PRs must not receive repository variables or secrets. Do not switch to
+  `pull_request_target`.
+- Branch protection on `main`: required review, required status checks
+  (`Terraform Validate`, `Terraform Plan`), no rebase merge, no direct pushes.
+
+## 3. Terraform state protection
+
+| Control | Implementation |
+| --- | --- |
+| Remote, durable state | Azure Storage account, GRS replication |
+| Locking | Native Blob lease (azurerm backend) |
+| No shared key | `shared_access_key_enabled = false`; backend uses `use_azuread_auth` |
+| Private container | `container_access_type = "private"`, `allow_nested_items_to_be_public = false` |
+| Recovery | Blob versioning + container/blob soft delete (30 days) |
+| Separation | `dev.tfstate`, `prod.tfstate`, `shared.tfstate`, each with its own RBAC |
+| Encryption | TLS 1.2 minimum, Microsoft-managed keys at rest |
+| Access audit | Azure Activity Log; blob-level RBAC assignments |
+
+The accept-risk item is the public network endpoint of the state account: GitHub
+hosted runners have dynamic IPs, so an IP allow-list would break CI. The data
+plane is Entra-only with no keys, and private endpoints are tracked in
+`WORK_PLAN.md`.
+
+## 4. Secret handling
+
+- Application secrets live in Key Vault. Terraform references them by name:
+  `key_vault_secrets = { DATABASE_PASSWORD = "database-password" }` produces a
+  Container App secret with `key_vault_secret_id`, resolved at runtime by the
+  managed identity. **No secret value is ever read by Terraform**, so none
+  enters state.
+- Plain environment variables (`env_vars`) are for non-sensitive configuration.
+- The Key Vault uses the RBAC permission model (not access policies) so that
+  access is visible in the same RBAC surface as everything else.
+- Purge protection is enabled in every environment; soft delete is 7 days in DEV
+  and 90 in PROD.
+- The Terraform plan artifact does contain sensitive values rendered by
+  Terraform. It is stored as a private-repository artifact with a 7-day
+  retention. Pull-request comments and job summaries contain **only resource
+  addresses and actions** (`scripts/plan-summary.py` deliberately drops all
+  attribute values).
+
+## 5. Supply chain
+
+| Control | Implementation |
+| --- | --- |
+| Terraform version | Pinned in `.terraform-version` (1.17.3), used by every workflow |
+| Provider versions | `~> 4.81` (azurerm), `~> 3.10` (azuread) in every module and root |
+| Lock files | `.terraform.lock.hcl` committed per root; `init -lockfile=readonly` in CI so a stale lock fails instead of silently upgrading |
+| GitHub Actions | Pinned to commit SHAs (see the pinned SHAs in the workflow files) |
+| Static analysis | Checkov on every PR, `soft_fail: false` |
+| Workflow permissions | Explicit `permissions:` per job; `id-token: write` only where OIDC is needed |
+| Workflow changes | `.github/CODEOWNERS` requires a DevOps reviewer |
+
+## 6. Static analysis: suppressions register
+
+Checkov runs with `soft_fail: false`, so the pipeline fails on any finding.
+Accepting a finding is done with an inline `#checkov:skip=<id>:<reason>` comment
+next to the resource — never with a global ignore list, which would also hide
+future findings. Current suppressions:
+
+| Check | Resource | Reason |
+| --- | --- | --- |
+| CKV_AZURE_59 | state storage account | GitHub-hosted runners need the public endpoint (see §3) |
+| CKV_AZURE_33 | state storage account | Queue service is not used |
+| CKV2_AZURE_33 | state storage account | Private endpoint out of scope (ADR-006) |
+| CKV2_AZURE_1 | state storage account | Customer-managed keys out of scope |
+| CKV2_AZURE_21 | state container | Storage Insights blob logging not enabled; Activity Log + versioning cover audit/recovery |
+| CKV_AZURE_109 | Key Vault | Firewall/default-deny needs private networking |
+| CKV_AZURE_189 | Key Vault | Public access required by the public Container Apps environment |
+| CKV2_AZURE_32 | Key Vault | Private endpoint out of scope |
+| CKV_AZURE_139 | ACR | Public pull endpoint required (ADR-006) |
+| CKV_AZURE_163 | ACR | Defender for Containers is a subscription setting |
+| CKV_AZURE_164 | ACR | Content trust requires Premium SKU |
+| CKV_AZURE_165 | ACR | Geo-replication requires Premium + multi-region |
+| CKV_AZURE_166 | ACR | Image quarantine requires Premium + Defender |
+| CKV_AZURE_167 | ACR | Untagged-manifest retention requires Premium |
+| CKV_AZURE_233 | ACR | Zone redundancy requires Premium |
+| CKV_AZURE_237 | ACR | Data endpoints require Premium + Private Link |
+| CKV_AZURE_249 | federated credential | Subject is composed from variables; static analysis cannot resolve it. No wildcards are used |
+
+Every suppression is a cost/scope decision, not a defect: moving the registry to
+Premium, adding private endpoints, and enabling Defender are the first items of
+the hardening backlog (`WORK_PLAN.md`).
+
+## 7. Accepted risks
+
+| Risk | Impact | Mitigation / next step |
+| --- | --- | --- |
+| State storage has a public endpoint | Data-plane access limited to Entra identities with blob-scoped RBAC; no keys | Private endpoint + self-hosted runner (`WORK_PLAN.md`) |
+| Plan identity can obtain a token for any PR | Read-only in Azure; could corrupt state blobs | Blob versioning, branch protection, CODEOWNERS on workflows, PR review |
+| ACR Basic SKU has no image scanning/signing | A compromised image could reach PROD | Defender for Containers, Content Trust on the backlog |
+| No private networking for Key Vault / CAE | Traffic stays on Microsoft backbone over TLS 1.2, but is not VNet-isolated | Private CAE + private endpoints on the backlog |
+| `Contributor` on the environment RG includes delete | A compromised PROD pipeline could delete PROD resources | Environment approval, branch protection, backup/DR on the backlog |
+| GitHub Environment approval is not a PR review | Reviewers could approve without reading the plan | The apply job prints the plan summary; the runbook requires the approver to be the second engineer |
+
+## 8. What this repository does **not** claim
+
+- No Azure resource has been created or validated against a live subscription in
+  this delivery. `terraform validate` proves schema correctness, not
+  deployability.
+- GitHub repository settings (environments, protection rules, variables) are
+  documented but not configured; they require a human with admin rights.
+- No application image is built or pushed by these workflows.
