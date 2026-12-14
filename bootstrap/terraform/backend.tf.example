@@ -1,0 +1,12 @@
+# Add this block to main.tf after the first (local-state) apply, then run:
+#   terraform init -migrate-state
+#
+# terraform {
+#   backend "azurerm" {
+#     resource_group_name  = "tlead-tfstate-rg"
+#     storage_account_name = "tleadtfstate<suffix>"
+#     container_name       = "tfstate"
+#     key                  = "bootstrap.tfstate"
+#     use_azuread_auth     = true
+#   }
+# }

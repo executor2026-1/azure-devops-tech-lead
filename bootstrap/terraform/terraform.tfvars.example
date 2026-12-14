@@ -1,0 +1,25 @@
+# Copy to terraform.tfvars and adjust. Never commit real values.
+
+subscription_id = null # or set ARM_SUBSCRIPTION_ID
+tenant_id       = null # or set AZURE_TENANT_ID
+
+prefix   = "tlead"
+location = "westeurope"
+
+# Globally unique - add a short suffix (e.g. your initials).
+state_resource_group_name  = "tlead-tfstate-rg"
+state_storage_account_name = "tleadtfstate<suffix>"
+state_container_name       = "tfstate"
+state_replication_type     = "GRS"
+state_soft_delete_days     = 30
+state_keys                 = ["dev.tfstate", "prod.tfstate", "shared.tfstate"]
+
+github_organization = "<github-org>"
+github_repository   = "azure-devops-tech-lead"
+
+dev_environment_name  = "dev"
+prod_environment_name = "prod"
+
+dev_resource_group_name    = "tlead-dev-rg"
+prod_resource_group_name   = "tlead-prod-rg"
+shared_resource_group_name = "tlead-shared-rg"

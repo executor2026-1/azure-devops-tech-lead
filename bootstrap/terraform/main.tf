@@ -1,0 +1,176 @@
+data "azurerm_client_config" "current" {}
+data "azuread_client_config" "current" {}
+
+locals {
+  tags = merge(
+    {
+      environment = "platform"
+      managed_by  = "terraform"
+      owner       = var.owner
+    },
+    var.tags
+  )
+
+  # Resource groups are created here, not in the environment roots, because a
+  # resource group is the authorization boundary of the OIDC identities: the
+  # identity cannot create the scope it is later authorized on. See ADR-004.
+  resource_groups = {
+    dev    = var.dev_resource_group_name
+    prod   = var.prod_resource_group_name
+    shared = var.shared_resource_group_name
+  }
+
+  # One federated identity per trust relationship. The subject is the only
+  # thing that distinguishes them, and it is what prevents a DEV job from
+  # obtaining PROD credentials.
+  identities = {
+    plan = {
+      suffix  = "plan"
+      subject = "repo:${var.github_organization}/${var.github_repository}:pull_request"
+    }
+    dev = {
+      suffix  = "dev"
+      subject = "repo:${var.github_organization}/${var.github_repository}:environment:${var.dev_environment_name}"
+    }
+    prod = {
+      suffix  = "prod"
+      subject = "repo:${var.github_organization}/${var.github_repository}:environment:${var.prod_environment_name}"
+    }
+  }
+
+  state_blobs = toset(var.state_keys)
+
+  # Control-plane permissions. Scoped to resource groups, never to the
+  # subscription.
+  rg_role_assignments = {
+    plan_dev_reader    = { identity = "plan", rg = "dev", role = "Reader" }
+    plan_prod_reader   = { identity = "plan", rg = "prod", role = "Reader" }
+    plan_shared_reader = { identity = "plan", rg = "shared", role = "Reader" }
+    dev_contributor    = { identity = "dev", rg = "dev", role = "Contributor" }
+    dev_rbac_admin     = { identity = "dev", rg = "dev", role = "Role Based Access Control Administrator" }
+    dev_shared_reader  = { identity = "dev", rg = "shared", role = "Reader" }
+    prod_contributor   = { identity = "prod", rg = "prod", role = "Contributor" }
+    prod_rbac_admin    = { identity = "prod", rg = "prod", role = "Role Based Access Control Administrator" }
+    prod_shared_reader = { identity = "prod", rg = "shared", role = "Reader" }
+  }
+
+  # Data-plane permissions on state. Blob-level scoping means the DEV identity
+  # cannot read or write prod.tfstate at all.
+  state_role_assignments = {
+    plan_dev    = { identity = "plan", blob = "dev.tfstate" }
+    plan_prod   = { identity = "plan", blob = "prod.tfstate" }
+    plan_shared = { identity = "plan", blob = "shared.tfstate" }
+    dev_dev     = { identity = "dev", blob = "dev.tfstate" }
+    prod_prod   = { identity = "prod", blob = "prod.tfstate" }
+  }
+}
+
+resource "azurerm_resource_group" "state" {
+  name     = var.state_resource_group_name
+  location = var.location
+  tags     = local.tags
+}
+
+resource "azurerm_resource_group" "env" {
+  for_each = local.resource_groups
+
+  name     = each.value
+  location = var.location
+  tags     = merge(local.tags, { environment = each.key })
+}
+
+resource "azurerm_storage_account" "state" {
+  #checkov:skip=CKV_AZURE_59:GitHub-hosted runners need the public endpoint; a private endpoint requires self-hosted runners. The data plane is Entra-only (shared keys disabled), the container is private and blob versioning + soft delete are on.
+  #checkov:skip=CKV_AZURE_33:Queue service is not used by Terraform state; logging for it would add cost with no value.
+  #checkov:skip=CKV2_AZURE_33:Private endpoint for the state account is out of scope (GitHub-hosted runners).
+  #checkov:skip=CKV2_AZURE_1:Customer-managed keys for state encryption are out of scope; Microsoft-managed keys with TLS 1.2 are used.
+  name                            = var.state_storage_account_name
+  resource_group_name             = azurerm_resource_group.state.name
+  location                        = var.location
+  account_tier                    = "Standard"
+  account_replication_type        = var.state_replication_type
+  min_tls_version                 = "TLS1_2"
+  allow_nested_items_to_be_public = false
+  public_network_access_enabled   = true
+  shared_access_key_enabled       = false
+
+  blob_properties {
+    versioning_enabled = true
+
+    delete_retention_policy {
+      days = var.state_soft_delete_days
+    }
+
+    container_delete_retention_policy {
+      days = var.state_soft_delete_days
+    }
+  }
+
+  tags = local.tags
+}
+
+resource "azurerm_storage_container" "state" {
+  #checkov:skip=CKV2_AZURE_21:Storage Insights blob logging is not enabled for the Terraform state account; access is auditable via the Activity Log, and blob versioning plus soft delete provide recovery. Tracked in WORK_PLAN.md.
+  name                  = var.state_container_name
+  storage_account_name  = azurerm_storage_account.state.name
+  container_access_type = "private"
+}
+
+# State blobs are pre-created so that blob-level RBAC assignments (and the
+# "DEV cannot touch prod.tfstate" guarantee) exist before the first CI run.
+resource "azurerm_storage_blob" "state" {
+  for_each = local.state_blobs
+
+  name                   = each.value
+  storage_account_name   = azurerm_storage_account.state.name
+  storage_container_name = azurerm_storage_container.state.name
+  type                   = "Block"
+  source_content         = ""
+}
+
+resource "azuread_application" "github" {
+  for_each = local.identities
+
+  display_name     = "gh-${var.github_repository}-${each.value.suffix}"
+  sign_in_audience = "AzureADMyOrg"
+  owners           = [data.azuread_client_config.current.object_id]
+
+  tags = ["terraform", "github-oidc", each.value.suffix]
+}
+
+resource "azuread_service_principal" "github" {
+  for_each = azuread_application.github
+
+  client_id = each.value.client_id
+  owners    = [data.azuread_client_config.current.object_id]
+}
+
+resource "azuread_application_federated_identity_credential" "github" {
+  for_each = local.identities
+
+  application_id = azuread_application.github[each.key].id
+  display_name   = "github-${each.value.suffix}"
+  description    = "GitHub Actions OIDC trust for ${each.value.subject}"
+  audiences      = ["api://AzureADTokenExchange"]
+  issuer         = "https://token.actions.githubusercontent.com"
+  #checkov:skip=CKV_AZURE_249:The subject is built from validated variables (github_organization/github_repository plus a fixed branch or environment claim), so static analysis cannot resolve it. No wildcards are used.
+  subject = each.value.subject
+}
+
+resource "azurerm_role_assignment" "rg" {
+  for_each = local.rg_role_assignments
+
+  scope                = azurerm_resource_group.env[each.value.rg].id
+  role_definition_name = each.value.role
+  principal_id         = azuread_service_principal.github[each.value.identity].object_id
+  principal_type       = "ServicePrincipal"
+}
+
+resource "azurerm_role_assignment" "state" {
+  for_each = local.state_role_assignments
+
+  scope                = azurerm_storage_blob.state[each.value.blob].id
+  role_definition_name = "Storage Blob Data Contributor"
+  principal_id         = azuread_service_principal.github[each.value.identity].object_id
+  principal_type       = "ServicePrincipal"
+}
