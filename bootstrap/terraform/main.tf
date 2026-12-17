@@ -65,6 +65,8 @@ locals {
 
   # Control-plane permissions. Scoped to resource groups, never to the
   # subscription.
+  subscription_scope = "/subscriptions/${data.azurerm_client_config.current.subscription_id}"
+
   rg_role_assignments = {
     plan_dev_reader    = { identity = "plan", rg = "dev", role = "Reader" }
     plan_prod_reader   = { identity = "plan", rg = "prod", role = "Reader" }
@@ -190,6 +192,33 @@ resource "azurerm_role_assignment" "rg" {
   role_definition_name = each.value.role
   principal_id         = azuread_service_principal.github[each.value.identity].object_id
   principal_type       = "ServicePrincipal"
+}
+
+# The azurerm provider calls Microsoft.App/containerApps/listSecrets while
+# refreshing a Container App, even when the configuration defines no secrets.
+# Reader does not include that action. A custom role with only this one action
+# keeps the plan identity read-only in the control plane instead of granting
+# Container Apps Operator, whose wildcard also allows log streaming and exec.
+resource "azurerm_role_definition" "container_app_secrets_reader" {
+  name        = "${var.prefix}-container-app-secrets-reader"
+  scope       = local.subscription_scope
+  description = "Allows the Terraform plan identity to refresh Container Apps that the provider reads with listSecrets. One action only."
+
+  permissions {
+    actions     = ["Microsoft.App/containerApps/listSecrets/action"]
+    not_actions = []
+  }
+
+  assignable_scopes = [local.subscription_scope]
+}
+
+resource "azurerm_role_assignment" "plan_container_app_secrets" {
+  for_each = toset(["dev", "prod"])
+
+  scope              = azurerm_resource_group.env[each.value].id
+  role_definition_id = azurerm_role_definition.container_app_secrets_reader.role_definition_resource_id
+  principal_id       = azuread_service_principal.github["plan"].object_id
+  principal_type     = "ServicePrincipal"
 }
 
 resource "azurerm_role_assignment" "state" {

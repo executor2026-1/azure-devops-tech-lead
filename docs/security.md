@@ -21,7 +21,7 @@
 
 | Actor | How it authenticates | Scope |
 | --- | --- | --- |
-| `gh-<repo>-plan` | GitHub OIDC, `sub = repo:<org>@<owner_id>/<repo>@<repo_id>:pull_request` | `Reader` on 3 RGs; `Storage Blob Data Contributor` on `tfstate-dev`, `tfstate-prod`, `tfstate-shared` |
+| `gh-<repo>-plan` | GitHub OIDC, `sub = repo:<org>@<owner_id>/<repo>@<repo_id>:pull_request` | `Reader` on 3 RGs; custom `tlead-container-app-secrets-reader` (only `Microsoft.App/containerApps/listSecrets/action`) on DEV and PROD RGs; `Storage Blob Data Contributor` on `tfstate-dev`, `tfstate-prod`, `tfstate-shared` |
 | `gh-<repo>-dev` | GitHub OIDC, `sub = repo:<org>@<owner_id>/<repo>@<repo_id>:environment:dev` | `Contributor` + RBAC admin on `tlead-dev-rg`; `Reader` on shared RG; `Storage Blob Data Contributor` on `tfstate-dev` |
 | `gh-<repo>-prod` | GitHub OIDC, `sub = repo:<org>@<owner_id>/<repo>@<repo_id>:environment:prod` | `Contributor` + RBAC admin on `tlead-prod-rg`; `Reader` on shared RG; `Storage Blob Data Contributor` on `tfstate-prod` |
 | Container App runtime | User-assigned managed identity (`tlead-dev-id`, `tlead-prod-id`) | `AcrPull` on the registry; `Key Vault Secrets User` on its own vault |
@@ -157,6 +157,7 @@ the hardening backlog (`WORK_PLAN.md`).
 | --- | --- | --- |
 | State storage has a public endpoint | Data-plane access limited to Entra identities with container-scoped RBAC; no keys | Private endpoint + self-hosted runner (`WORK_PLAN.md`) |
 | Plan identity can obtain a token for any PR | Read-only in Azure; could corrupt state containers | Blob versioning, branch protection, CODEOWNERS on workflows, PR review |
+| Plan identity can read Container App secret values | The azurerm provider calls `listSecrets` during refresh even when no secrets are configured; `Reader` is insufficient | Custom role with only that action, scoped to DEV/PROD RGs (not `Container Apps Operator`, whose wildcard also allows log streaming and exec). Re-evaluate when the provider stops reading secrets on refresh |
 | ACR Basic SKU has no image scanning/signing | A compromised image could reach PROD | Defender for Containers, Content Trust on the backlog |
 | No private networking for Key Vault / CAE | Traffic stays on Microsoft backbone over TLS 1.2, but is not VNet-isolated | Private CAE + private endpoints on the backlog |
 | `Contributor` on the environment RG includes delete | A compromised PROD pipeline could delete PROD resources | Environment approval, branch protection, backup/DR on the backlog |

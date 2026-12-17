@@ -17,6 +17,7 @@ they can run:
 | --- | --- | --- | --- |
 | `gh-<repo>-plan` | `tlead-dev-rg`, `tlead-prod-rg`, `tlead-shared-rg` | Reader | Plan needs to read remote resources (data sources) |
 | `gh-<repo>-plan` | `tfstate-dev`, `tfstate-prod`, `tfstate-shared` | Storage Blob Data Contributor | Plan lists workspace blobs and acquires the state lease |
+| `gh-<repo>-plan` | `tlead-dev-rg`, `tlead-prod-rg` | custom `tlead-container-app-secrets-reader` (`Microsoft.App/containerApps/listSecrets/action` only) | The azurerm provider refreshes Container Apps with `listSecrets`, even with no configured secrets; `Reader` does not include the action |
 | `gh-<repo>-dev` | `tlead-dev-rg` | Contributor | Manages DEV resources |
 | `gh-<repo>-dev` | `tlead-dev-rg` | Role Based Access Control Administrator | Creates the `Key Vault Secrets User` assignment on the DEV vault |
 | `gh-<repo>-dev` | `tlead-shared-rg` | Reader | Reads the shared registry via data source |
