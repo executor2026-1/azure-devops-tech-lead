@@ -136,6 +136,9 @@ Both apply workflows finish with `scripts/smoke-check.sh`: the latest revision
 must be the ready revision with `runningState=Running` and
 `healthState=Healthy`, and an external endpoint must return a non-5xx response.
 `provisioningState=Succeeded` alone is not treated as a successful deployment.
+If the ready revision is still unhealthy after two minutes (for example after
+an ingress-only change that does not create a new revision), the script triggers
+one revision restart and keeps waiting up to the 15-minute timeout.
 
 Why manual: an infrastructure change to production must be a decision someone
 takes, not a side effect of a merge. The approval is the same decision, made

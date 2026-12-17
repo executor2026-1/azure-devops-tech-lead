@@ -26,14 +26,14 @@ Terraform state file content or Key Vault secret was sent to the model.
 | GitHub Actions workflows | Full implementation incl. plan-integrity gates | Reviewed the PROD protection model |
 | Local validation | Ran `fmt`, `init -backend=false`, `validate`, Checkov, script tests | No Azure validation possible in this environment |
 | Documentation | Drafted all Markdown | Reviewed/tracked against the real repository and deployment evidence |
-| First real deployment | Prepared gitignored tfvars/backend, reviewed plans, executed bootstrap and shared applies after explicit approval, diagnosed provider/CI errors | Approved each apply step, selected `swedencentral` after West Europe returned `RequestDisallowedByAzure`, approved GitHub repository variables and federated credential update |
+| First real deployment | Prepared gitignored tfvars/backend, reviewed plans, executed bootstrap, shared and CI-driven DEV applies after explicit approval, diagnosed provider/CI errors | Approved each apply/merge step, selected `swedencentral` after West Europe returned `RequestDisallowedByAzure`, approved GitHub repository variables, federated credential update and custom role |
 | CI failure diagnosis | Read the failed plan run log, identified immutable OIDC subject format for a repository created after 2026-07-15 | Confirmed the cause against GitHub/Microsoft documentation and approved the credential update |
 
 AI acted as an implementation accelerator on a design that was explicitly
 approved in conversation. The security-relevant decisions (OIDC trust subjects,
-per-blob state RBAC, "apply the tree-bound plan", no subscription-scope RBAC)
-were stated as requirements or agreed before code was written; they were not
-delegated to the model.
+per-environment state container RBAC, "apply the tree-bound plan", no
+subscription-scope RBAC) were stated as requirements or agreed before code was
+written; they were not delegated to the model.
 
 ## 3. Important prompts
 
@@ -86,6 +86,9 @@ of the record; the originals are the conversation history):
 12. *"Yes, create the custom role (recommended)"* — explicit approval to add
     the one-action `tlead-container-app-secrets-reader` role definition and
     assign it to the plan identity on the DEV/PROD resource groups.
+13. *"Yes, merge PR #2 (recommended)"* — explicit approval to merge the fix
+    for the DEV target port and smoke check into `main` and apply the reviewed
+    plan to DEV.
 
 Prompts that will be needed for the remaining work (for example the PR review,
 which requires the real PR URL) are **not** listed here, because they have not
