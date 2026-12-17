@@ -7,9 +7,10 @@ human reviewed.
 - **Client need:** migrate a containerised API to Azure with two isolated
   environments, no long-lived credentials, and a maintainable code base.
 - **Delivered here:** infrastructure as code, four pipelines, security controls,
-  and documentation written for a team of two Middle DevOps engineers.
-- **Not delivered here:** any Azure deployment. Nothing has been applied to a
-  subscription; see [Validation](#13-validation-status).
+  documentation written for a team of two Middle DevOps engineers, and a real
+  DEV deployment in an Azure subscription (bootstrap, shared and DEV applied).
+- **Not deployed:** PROD is implemented and its plan is generated in CI, but it
+  has not been applied to Azure; see [Validation](#13-validation-status).
 
 ---
 
@@ -39,7 +40,8 @@ human reviewed.
 │   ├── plan-summary.py                # secret-free plan summary for PR comments
 │   ├── resolve-plan.sh                # finds the reviewed plan for a git tree
 │   ├── verify-plan.sh                 # integrity/env/tree/TTL gates
-│   └── guard-apply-workflows.sh       # fails if an apply workflow plans
+│   ├── guard-apply-workflows.sh       # fails if an apply workflow plans
+│   └── smoke-check.sh                 # post-apply revision + HTTPS health check
 ├── docs/
 │   ├── architecture.md                # design + ADRs
 │   ├── security.md                    # credential model, RBAC, accepted risks
@@ -73,6 +75,13 @@ bootstrap ──► shared ──► environments/dev
 
 Each environment has its own resource group, Key Vault, Log Analytics workspace
 and managed identity. Only the registry is shared.
+
+**Actual deployment status:** `bootstrap`, `shared` and `environments/dev` have
+been applied with explicit operator approval. DEV runs Container App
+`tlead-dev-ca` (`provisioningState=Succeeded`, revision `Running`/`Healthy`,
+HTTPS 200) with the public placeholder image. `environments/prod` has a
+successful CI plan (5 resources to create) and has **not** been applied. See
+[Validation](#13-validation-status).
 
 Full design, module boundaries and six ADRs: [`docs/architecture.md`](docs/architecture.md).
 
@@ -149,6 +158,7 @@ PROD plans must come from a workflow run so they are bound to a tree SHA.
 | Log retention | 30 days | 90 days |
 | Log daily quota | 1 GB | 5 GB |
 | Apply trigger | merge to `main` | manual dispatch + 1 approver |
+| Deployed | yes (placeholder image) | no (plan only) |
 
 Adding a third environment: copy `environments/dev`, change `environment` and the
 backend key, add it to the bootstrap variables and the plan matrix. No module
@@ -219,8 +229,8 @@ Detailed in [`docs/security.md`](docs/security.md). Summary:
   no subscription-scope assignment for pipelines.
 - Supply chain: pinned Terraform and provider versions, committed lock files,
   Actions pinned by commit SHA, minimal workflow `permissions`.
-- Static analysis: Checkov blocking; 17 checks pass, 19 documented suppressions
-  (all cost/scope decisions, listed in `docs/security.md` §6).
+- Static analysis: Checkov blocking; 25 checks pass, 24 skipped (all accepted
+  cost/scope decisions, listed in `docs/security.md` §6).
 
 ## 9. Production deployment procedure
 
@@ -254,41 +264,65 @@ actually happened are described.
 
 | Limitation | Impact | Path forward |
 | --- | --- | --- |
-| Nothing deployed to Azure | Schema-valid, not proven deployable | deploy DEV from a real subscription (`WORK_PLAN.md` T1) |
+| PROD not deployed yet | PROD is configured and its plan is reviewed, but not applied; real-image deployment is also pending | dispatch `Terraform Apply (prod)`, approve, apply (`WORK_PLAN.md` T3) |
+| Real API image and configuration are placeholders | DEV serves the public `containerapps-helloworld` sample page on port 80, not the client API; PROD still defaults to port 8080; no app env vars or Key Vault secrets configured | build/push the real image and confirm port/config (`WORK_PLAN.md` T2) |
 | `shared/` and `bootstrap/` are applied manually | Operator needs elevated rights | `gh-tf-shared` identity + workflow |
 | Public network endpoints (registry, Key Vault, state account, CAE) | Not VNet-isolated | private CAE + private endpoints + self-hosted runner |
 | ACR Basic: no scanning, signing, geo-replication, retention | Weaker image supply chain | Premium SKU + Defender for Containers + Content Trust |
-| Application placeholders (`target_port=8080`, image, no env vars, no secrets) | App may not start as-is | confirm with the application team |
+| Repository is public and plan artifacts contain Terraform plan data | Anyone with repository read access can download workflow artifacts for 7 days. No application secrets are in Terraform config (Key Vault references only), but resource metadata is visible | make the repository private or move plan artifacts to a private store |
 | No alert rules, no dashboards, no backup/DR | Detection and recovery are manual | `WORK_PLAN.md` T5, T6, T7 |
 | No application CI (build, scan, push image) | Images must be pushed manually | `WORK_PLAN.md` T4 |
-| Plan artifacts contain sensitive values | 7-day retention, private repo only | move to a dedicated artifact store if required |
+| Single collaborator: branch protection admin bypass and `prevent_self_review=false` | The sole administrator can merge/approve their own changes; the gates are enforced procedurally | add the second engineer, then enable `prevent_self_review` and enforce branch protection for admins (`WORK_PLAN.md` T17) |
 | Checkov suppressions for ACR/Premium features | Some controls not enforced | hardening backlog |
-| `prevent_self_review` is disabled on `prod` (single collaborator) | The one engineer can approve their own deployment | enable it when the second engineer has write access (`WORK_PLAN.md` T17) |
 
 ## 13. Validation status
 
-Executed in this delivery (commands and real results):
+**Static validation executed (actual results):**
 
 ```
 terraform fmt -recursive -check                       -> clean
 terraform init -backend=false + terraform validate    -> Success! x4 (bootstrap, shared, dev, prod)
-checkov -d . --config-file .checkov.yaml              -> Passed 17, Failed 0, Skipped 19
+checkov -d . --config-file .checkov.yaml              -> Passed 25, Failed 0, Skipped 24
 bash scripts/guard-apply-workflows.sh                 -> "Apply workflows contain no plan commands."
 bash -n scripts/*.sh                                  -> syntax OK
 python3 -m yaml on all workflow files                 -> parse OK
-scripts/plan-summary.py on a synthetic plan           -> correct counts, no attribute values
 scripts/verify-plan.sh unit checks                    -> happy path + env/tree/TTL/checksum
                                                          mismatches all fail closed
 ```
 
-**Not executed, therefore not claimed:** `terraform plan`, `terraform apply`,
-any Azure API call, Checkov for a live subscription, and any GitHub repository
-configuration. `terraform validate` proves the configuration is structurally
-valid; it does not prove it can be deployed.
+**CI runs executed on the real repository:**
+
+- `Terraform Validate` on PR #1, #2, #3: `success` (fmt, 4× validate, Checkov,
+  apply-workflows guard).
+- `Terraform Plan` on PR #1, #2, #3: `success` after OIDC, state-containers and
+  plan-identity fixes; the PR comment contains only actions/resource addresses
+  and points to the workflow run artifact. On the final PR #3 tree: `dev` — no
+  changes, `shared` — no changes, `prod` — 5 resources to create (not applied).
+- `Terraform Apply (dev)` on merge of PR #3 (run `50169181860`): `success` —
+  resolved the reviewed no-change plan for the merged tree, applied it, and the
+  smoke check passed (Container App `Succeeded`, active revision
+  `Running`/`Healthy`, HTTPS endpoint returned `200`).
+- Earlier `Terraform Apply (dev)` run on PR #1 created the DEV resources; after
+  PR #2 corrected the placeholder image port, the application recovered and was
+  verified manually (`https://tlead-dev-ca.lemonbay-ffd86c71.swedencentral.azurecontainerapps.io/` → HTTP 200). PR #3 made the deployment repeatable and
+  green.
+
+**Azure-backed deployment executed with explicit per-step approval:**
+
+| Layer | Result |
+| --- | --- |
+| `bootstrap` | applied; 4 resource groups, state storage `tleadtfstate86af62` (Sweden Central, GRS, Entra-only, versioning + soft delete), containers `tfstate`, `tfstate-dev`, `tfstate-prod`, `tfstate-shared`, 3 OIDC app registrations with immutable subjects and scoped RBAC, custom `tlead-container-app-secrets-reader` role |
+| `shared` | applied; ACR `tleadacr` (Basic), runtime identities `tlead-dev-id` / `tlead-prod-id`, `AcrPull` grants; state migrated to `tfstate-shared` and re-planned `No changes` |
+| `environments/dev` | applied by CI; `tlead-dev-ca`, `tlead-dev-cae`, `tlead-dev-kv`, `tlead-dev-law`, `Key Vault Secrets User`; verified healthy and reachable over HTTPS |
+| `environments/prod` | **not applied**; plan artifact exists from PR #3 (create 5) and apply requires manual dispatch + `prod` environment approval |
+
+`terraform destroy` was never executed. `terraform validate` and a successful
+plan do not prove PROD deployability; PROD has not been deployed.
 
 ## 14. Future improvements
 
 Tracked with owners and acceptance criteria in [`WORK_PLAN.md`](WORK_PLAN.md):
-real DEV/PROD deployment, application CI, private networking + Premium ACR
-hardening, monitoring and alerting, backup/DR, cost optimisation, migration of
-shared/bootstrap to pipelines, and the outstanding PR review task.
+real application image and configuration, PROD deployment, application CI,
+private networking + Premium ACR hardening, monitoring and alerting, backup/DR,
+cost optimisation, migration of shared/bootstrap to pipelines, GitHub Actions
+major upgrades, and the outstanding client PR review task.

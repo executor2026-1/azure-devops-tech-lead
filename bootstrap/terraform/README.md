@@ -31,6 +31,18 @@ No subscription-scope role assignment is created. The bootstrap operator needs
 subscription-level rights (`Owner` or `User Access Administrator` +
 `Contributor`) *once*; the pipelines never do.
 
+## Prerequisites
+
+- The Azure subscription must have the required resource providers registered:
+  `Microsoft.App`, `Microsoft.ContainerRegistry`, `Microsoft.KeyVault`,
+  `Microsoft.OperationalInsights`, `Microsoft.ManagedIdentity` and
+  `Microsoft.Storage`. On a fresh subscription, register them once before
+  applying the layers, for example:
+  `az provider register --namespace Microsoft.App --wait` (the first DEV apply
+  failed with `409 MissingSubscriptionRegistration` until this was done).
+- The operator needs permission to create Entra ID app registrations and to
+  create role assignments on the target resource groups (or subscription).
+
 ## OIDC trust subjects
 
 | Identity | Subject |

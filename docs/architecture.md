@@ -11,6 +11,10 @@ Non-goals for this iteration: multi-region, private networking, application
 CI (build/push), Kubernetes, and per-service granularity. Those are planned in
 `WORK_PLAN.md`.
 
+**Current deployment status:** `bootstrap`, `shared` and `environments/dev` have
+been applied in a real Azure subscription and DEV is healthy; `environments/prod`
+is planned but not applied.
+
 ## 2. Layers and ownership
 
 ```
@@ -128,12 +132,14 @@ PROD job. Binding DEV to `environment:dev` and PROD to `environment:prod` means
 a workflow must declare that environment to receive a token, and environment
 protection rules are then impossible to bypass.
 
-**Trade-off.** The plan identity uses the `pull_request` subject, which any PR
-in the repository can obtain. It is read-only at the control plane, and its state
-access is limited to acquiring leases, but a malicious PR could in theory
-corrupt state blobs (recoverable via versioning). Fork PRs must be excluded:
-the workflow does not run on `pull_request_target`, and repository variables are
-not exposed to forks.
+**Trade-off.** The plan identity uses the `pull_request` subject. It is
+read-only at the control plane except for its state-container permissions and the
+one-action `listSecrets` role, but a malicious approved PR could in theory
+corrupt state (recoverable via versioning). Fork PR workflows require maintainer
+approval (`all_external_contributors`), never use `pull_request_target`, and
+receive no repository secrets. Branch protection requires review and checks
+before merge. The same PR-accessible plan subject is a documented residual risk;
+see `docs/security.md` §7.
 
 ### ADR-004 — Resource groups and runtime identities are platform-owned
 
