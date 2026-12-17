@@ -5,16 +5,9 @@ name: Terraform Plan
 # ADR-005 in docs/architecture.md.
 
 on:
+  # Runs on every pull request, not only Terraform paths: branch protection
+  # requires the Plan checks, and docs-only PRs get a "No changes" plan.
   pull_request:
-    paths:
-      - "**.tf"
-      - "**.tfvars"
-      - "bootstrap/**"
-      - "modules/**"
-      - "environments/**"
-      - "shared/**"
-      - "scripts/**"
-      - ".github/workflows/terraform-plan.yml"
 
 permissions:
   contents: read

@@ -6,16 +6,6 @@ name: Terraform Validate
 
 on:
   pull_request:
-    paths:
-      - "**.tf"
-      - "**.tfvars"
-      - "**.tfbackend"
-      - "bootstrap/**"
-      - "modules/**"
-      - "environments/**"
-      - "shared/**"
-      - "scripts/**"
-      - ".github/workflows/terraform-validate.yml"
   push:
     branches-ignore:
       - main

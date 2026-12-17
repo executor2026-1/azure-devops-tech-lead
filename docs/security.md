@@ -51,20 +51,30 @@ environment that carries the required reviewer.
 
 ### Repository settings that the code cannot enforce
 
-- Environments `dev` and `prod` must exist; `prod` must have **one required
-  reviewer** (see `docs/deployment.md`).
-- Fork PRs must not receive repository variables or secrets. Do not switch to
-  `pull_request_target`.
-- Branch protection on `main`: required review, required status checks
-  (`Terraform Validate`, `Terraform Plan`), no rebase merge, no direct pushes.
+These are configured in GitHub and verified through the API (see
+`docs/deployment.md` §2 for the exact commands and values):
+
+- Environments `dev` and `prod` exist; `prod` has **one required reviewer** and a
+  deployment branch policy restricted to `main`.
+- Branch protection on `main`: pull request required (1 approving review, stale
+  approvals dismissed, Code Owner review required), strict required status checks
+  (`Terraform Validate` jobs, Checkov, `Terraform Plan` for dev/prod/shared and
+  the plan-summary publisher), force pushes and deletions blocked. Merge commits
+  and squash merges are allowed; rebase merge is disabled.
+- **Single-collaborator limitation:** `enforce_admins` is `false` and
+  `prevent_self_review` is `false` because the repository has one collaborator;
+  the owner can bypass branch protection with `--admin` or approve their own
+  environment deployment. Close this as soon as a second engineer has write
+  access (`WORK_PLAN.md` T17).
 - **The repository is public**, so fork PRs are possible. The Actions approval
-  policy is currently `first_time_contributors` (verified: `GET
-  /repos/<repo>/actions/permissions/fork-pr-contributor-approval`); changing it
-  to `all_external_contributors` is recommended so no fork workflow runs without
-  a maintainer approving it (`WORK_PLAN.md` T18). Fork jobs run with a read-only
-  `GITHUB_TOKEN`, never repository variables, and must not be given
-  `id-token: write`. The plan identity's trust subject (`pull_request`) is
-  read-only at the Azure control plane in any case.
+  policy is `all_external_contributors` (verified: `GET
+  /repos/<repo>/actions/permissions/fork-pr-contributor-approval`), so an
+  external fork workflow requires maintainer approval before it runs. Workflows
+  never use `pull_request_target`; fork jobs receive a read-only `GITHUB_TOKEN`
+  and no repository secrets. The plan workflow requests `id-token: write` and
+  uses the `pull_request` OIDC subject; the plan identity is read-only at the
+  control plane except for its state-container permissions and the one-action
+  `listSecrets` role. Keep fork approval enabled while this subject is trusted.
 
 ## 3. Terraform state protection
 
@@ -96,11 +106,15 @@ plane is Entra-only with no keys, and private endpoints are tracked in
   access is visible in the same RBAC surface as everything else.
 - Purge protection is enabled in every environment; soft delete is 7 days in DEV
   and 90 in PROD.
-- The Terraform plan artifact does contain sensitive values rendered by
-  Terraform. It is stored as a private-repository artifact with a 7-day
-  retention. Pull-request comments and job summaries contain **only resource
-  addresses and actions** (`scripts/plan-summary.py` deliberately drops all
-  attribute values).
+- The Terraform plan artifact is a workflow artifact with a 7-day retention.
+  Terraform plans can contain sensitive attribute values; the repository is
+  currently public, and GitHub exposes workflow artifacts to users with
+  repository read access. The current configuration contains no application
+  secret values (Key Vault references only), but plans expose resource metadata
+  and identifiers. Make the repository private or move plan artifacts to a
+  private artifact store before handling client secret material. Pull-request
+  comments and job summaries contain **only resource addresses and actions**
+  (`scripts/plan-summary.py` deliberately drops all attribute values).
 
 ## 5. Supply chain
 
@@ -158,18 +172,31 @@ the hardening backlog (`WORK_PLAN.md`).
 | State storage has a public endpoint | Data-plane access limited to Entra identities with container-scoped RBAC; no keys | Private endpoint + self-hosted runner (`WORK_PLAN.md`) |
 | Plan identity can obtain a token for any PR | Read-only in Azure; could corrupt state containers | Blob versioning, branch protection, CODEOWNERS on workflows, PR review |
 | Plan identity can read Container App secret values | The azurerm provider calls `listSecrets` during refresh even when no secrets are configured; `Reader` is insufficient | Custom role with only that action, scoped to DEV/PROD RGs (not `Container Apps Operator`, whose wildcard also allows log streaming and exec). Re-evaluate when the provider stops reading secrets on refresh |
+| Plan artifacts are downloadable by anyone with repository read access | The repository is public; artifacts contain Terraform plan data (no application secret values in current config, but resource metadata) | 7-day artifact retention; move to private repository/artifact store before handling secrets |
 | ACR Basic SKU has no image scanning/signing | A compromised image could reach PROD | Defender for Containers, Content Trust on the backlog |
 | No private networking for Key Vault / CAE | Traffic stays on Microsoft backbone over TLS 1.2, but is not VNet-isolated | Private CAE + private endpoints on the backlog |
 | `Contributor` on the environment RG includes delete | A compromised PROD pipeline could delete PROD resources | Environment approval, branch protection, backup/DR on the backlog |
+| Single collaborator admin bypass | The sole administrator can bypass branch protection (`enforce_admins=false`) and self-approve production deployments (`prevent_self_review=false`) | Enforced procedurally today; add the second engineer and tighten settings (`WORK_PLAN.md` T17) |
 | GitHub Environment approval is not a PR review | Reviewers could approve without reading the plan | The apply job prints the plan summary; the runbook requires the approver to be the second engineer |
 | `prevent_self_review` disabled on `prod` | The single collaborator can approve their own deployment; the approval is deliberate but not a second pair of eyes | Enable it once the second engineer has write access (`WORK_PLAN.md` T17) |
 | Repository is public | Full commit history and `AGENTS.md` are publicly readable; Azure details (no IDs or secrets are committed) are visible | Verified no secrets in any revision; commit author/committer emails were rewritten to the GitHub noreply address; switch back to private and re-apply the environment rules if the client requires confidentiality |
 
 ## 8. What this repository does **not** claim
 
-- No Azure resource has been created or validated against a live subscription in
-  this delivery. `terraform validate` proves schema correctness, not
-  deployability.
-- GitHub repository settings (environments, protection rules, variables) are
-  documented but not configured; they require a human with admin rights.
-- No application image is built or pushed by these workflows.
+- **DEV has been deployed and verified** in Azure (bootstrap, shared, DEV), but
+  **PROD has not been applied**. A successful plan for PROD is not evidence that
+  PROD can be deployed without surprises; the first PROD apply is still pending
+  (`WORK_PLAN.md` T3).
+- The deployed DEV Container App serves the public placeholder sample image on
+  port 80, not the client API; the real image, port, environment variables and
+  Key Vault secrets are still placeholders (`WORK_PLAN.md` T2).
+- Application build/push CI is not implemented; images must be pushed manually.
+- Backup/restore, disaster recovery, alerting and private networking have not
+  been implemented or tested.
+- GitHub environments, variables, branch protection and fork approval are
+  configured and verified through the API, but a real fork-PR approval and PROD
+  approval drill have not been exercised end-to-end; the single-collaborator
+  admin bypass remains (`WORK_PLAN.md` T17/T18).
+- The repository is public and plan artifacts are accessible to anyone with
+  repository read access until the repository is made private or artifacts moved
+  to a private store.

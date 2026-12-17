@@ -15,6 +15,20 @@ The order is not optional; each layer grants permissions to the next.
 Steps 1 and 3 are manual by design (ADR-004). Steps 4-5 are the normal change
 path.
 
+### Current deployment state (verified)
+
+| Layer | State |
+| --- | --- |
+| `bootstrap` | applied; resource groups `tlead-tfstate-rg`, `tlead-shared-rg`, `tlead-dev-rg`, `tlead-prod-rg`; state storage `tleadtfstate86af62` in Sweden Central; containers `tfstate`, `tfstate-dev`, `tfstate-prod`, `tfstate-shared`; 3 OIDC app registrations with immutable subjects; scoped RBAC; custom `tlead-container-app-secrets-reader` role |
+| `shared` | applied; ACR `tleadacr.azurecr.io` (Basic), runtime identities `tlead-dev-id`/`tlead-prod-id`, `AcrPull`; state migrated to `tfstate-shared`, plan `No changes` |
+| `environments/dev` | applied by CI; Container App `tlead-dev-ca` healthy and public HTTPS returns 200 with placeholder image `mcr.microsoft.com/azuredocs/containerapps-helloworld:latest` on port 80; apply run `50169181860` succeeded with a reviewed no-change plan |
+| `environments/prod` | **not applied**; CI plan from PR #3 shows 5 resources to create; needs explicit approval and `Terraform Apply (prod)` dispatch |
+
+Provider `Microsoft.App` had to be registered once in the subscription
+(`az provider register --namespace Microsoft.App --wait`) before Container Apps
+could be created. It is now registered; a fresh subscription needs the same
+prerequisite (documented in `bootstrap/terraform/README.md`).
+
 ## 2. GitHub configuration
 
 ### Repository variables (Settings → Secrets and variables → Actions → Variables)
@@ -40,6 +54,11 @@ path.
 
 Current placeholder: `DEV_CONTAINER_IMAGE=mcr.microsoft.com/azuredocs/containerapps-helloworld:latest`.
 Remove it once CI publishes a real image to `tleadacr.azurecr.io`.
+
+The DEV `target_port` default is `80` to match that public sample image; PROD
+keeps the module default `8080` until the real API port is confirmed. If the
+image listens on a different port, the active revision stays unhealthy and the
+smoke check fails — change `target_port` through a normal PR.
 
 None of these are secrets. There are **no repository secrets** in this design —
 that is the point of OIDC.
@@ -67,6 +86,13 @@ dev:  (no protection rules)
 prod: required_reviewers(executor2026-1), branch_policy
 $ gh api /repos/<repo>/environments/prod/deployment-branch-policies
 main (branch)
+$ gh api /repos/<repo>/actions/permissions/fork-pr-contributor-approval
+{"approval_policy":"all_external_contributors"}
+$ gh api /repos/<repo>/branches/main/protection
+required_status_checks: 11 checks, strict=true
+required_pull_request_reviews: 1 approval, dismiss_stale_reviews=true,
+  require_code_owner_reviews=true
+enforce_admins=false, allow_force_pushes=false, allow_deletions=false
 ```
 
 | Item | State |
@@ -74,6 +100,10 @@ main (branch)
 | Environments `dev`, `prod` | created |
 | Required reviewer on `prod` | **configured** — 1 user |
 | Deployment branch policy on `prod` | **configured** — `main` only |
+| Branch protection on `main` | **configured** — PR + 1 approval + Code Owner review, strict required checks, no force push/delete; admin bypass enabled because single collaborator |
+| Required status checks | `Format check`, `Validate (bootstrap/dev/prod/shared)`, `Static security scan (Checkov)`, `Apply workflows must not plan`, `Plan (dev/prod/shared)`, `Publish plan summary to PR` |
+| Fork PR approval policy | **configured** — `all_external_contributors` |
+| Merge methods | merge commit + squash allowed; rebase disabled |
 | Repository visibility | **public** |
 
 Environment protection rules are only available on public repositories or paid
@@ -82,12 +112,13 @@ plans. The first attempt on a private free-plan repository was rejected with
 rule"`, so the repository was made public and both rules then applied without any
 code change — the workflow already declared `environment: prod`.
 
-**`prevent_self_review` is intentionally `false`.** The repository has a single
-collaborator; enabling it would make every PROD deployment impossible to approve.
-The gate therefore guarantees a deliberate, explicit approval step and an
+**`prevent_self_review` is intentionally `false` and branch protection keeps
+`enforce_admins=false`.** The repository has a single collaborator; enabling
+either would make merges/deployments impossible to approve without an admin
+bypass. The gates therefore guarantee a deliberate, explicit approval step and an
 `environment: prod` OIDC token, but the same person can approve their own
-deployment. Enable `prevent_self_review` as soon as the second engineer has write
-access — that turns it into a true second-person control (`WORK_PLAN.md` T17).
+deployment or merge with `--admin`. Add the second engineer and enable both
+(`WORK_PLAN.md` T17) to turn them into true two-person controls.
 
 The repository is public: the commit history and `AGENTS.md` are publicly
 readable. Commit author and committer metadata uses the GitHub noreply address
@@ -98,25 +129,32 @@ commit SHAs are no longer resolvable. Nothing sensitive was ever committed
 keys and credential-shaped strings). The local clone sets `user.email` to the
 noreply address; set it in any fresh clone before committing.
 
-### Branch protection / ruleset on `main`
+### Branch protection on `main` (configured and verified)
 
-- Require a pull request before merging (1 approval, dismiss stale approvals).
-- Require status checks: `Terraform Validate`, `Format check`,
-  `Static security scan (Checkov)`.
-- Require review from Code Owners (`.github/CODEOWNERS`).
+- Require a pull request before merging: 1 approval, dismiss stale approvals,
+  require Code Owner review (`.github/CODEOWNERS`).
+- Require status checks (strict: branch must be up to date):
+  `Format check`, `Validate (bootstrap/dev/prod/shared)`,
+  `Static security scan (Checkov)`, `Apply workflows must not plan`,
+  `Plan (dev/prod/shared)`, `Publish plan summary to PR`.
+- Both `terraform-validate.yml` and `terraform-plan.yml` run on every pull
+  request, so docs-only PRs get "No changes" plans and all required checks are
+  reported.
 - **Allowed merge types: merge commit and squash only.** Rebase merging is
-  prohibited: the apply gate compares git tree SHAs (ADR-005) and rebase can
-  rewrite the tree when `main` moved.
+  disabled at repository level: the apply gate compares git tree SHAs (ADR-005)
+  and rebase can rewrite the tree when `main` moved.
 - Block force pushes and deletions.
+- `enforce_admins=false` for the single-collaborator period; see T17.
 
 ## 3. The change flow
 
 ### Pull request (review)
 
-`terraform-plan.yml` runs three jobs (DEV, PROD, shared) with the read-only plan
-identity and publishes one comment with per-environment summaries. The full
-`tfplan` is an artifact of that run; only resource addresses and actions appear
-in the comment.
+`terraform-plan.yml` runs on every pull request with three jobs (DEV, PROD,
+shared) using the read-only plan identity and publishes one comment with
+per-environment summaries. The full `tfplan` is an artifact of that run; only
+resource addresses and actions appear in the comment. The comment points to the
+workflow run where the full plan artifact is attached.
 
 ### Merge to `main`
 
@@ -203,6 +241,10 @@ any workflow.
 | `AADSTS70021: No matching federated identity record` | Wrong environment declared, or the repository was renamed | Check the job's `environment:` and re-apply `bootstrap` |
 | `AADSTS700213: No matching federated identity record ... subject repo:<org>@<owner_id>/<repo>@<repo_id>:...` | Repository created after 2026-07-15 uses immutable subject claims, but bootstrap has name-based subjects | Set `github_owner_id` / `github_repository_id` in bootstrap and re-apply; `gh api repos/<org>/<repo> --jq '{owner_id: .owner.id, repo_id: .id}'` |
 | `Error building account: ... 403` on `terraform init` | Missing state container permission for the identity | Compare with the RBAC table in `bootstrap/README.md` |
+| `409 MissingSubscriptionRegistration` for `Microsoft.App` | Resource provider was never registered in a fresh subscription | `az provider register --namespace Microsoft.App --wait` (prerequisite for bootstrap/shared/DEV) |
+| `Error: retrieving secrets for Container App ... listSecrets` during plan | Plan identity lacks the custom one-action role | Re-apply `bootstrap/terraform`; verify `tlead-container-app-secrets-reader` assignment on DEV/PROD RGs |
+| Revision stays `ActivationFailed`/`Unhealthy`, startup probe fails, URL returns 504 | `target_port` does not match the port the container listens on (DEV sample image listens on 80) | Confirm the image's listening port; smoke check restarts an unhealthy revision once after an ingress-only change, otherwise fix `target_port` in a PR |
+| Smoke check times out after apply although the app is healthy later | Old revision was not restarted after an ingress-only change | Re-run the apply workflow or check `scripts/smoke-check.sh`; it now waits up to 900 s and triggers one restart after 120 s |
 | `BlobAlreadyExists` / lease error | Concurrent run or aborted run holding the lease | `terraform force-unlock <lock-id>` after confirming no run is active |
 | `terraform validate` fails only in CI | `.terraform.lock.hcl` out of date (`-lockfile=readonly`) | Run `terraform init -upgrade` locally for that root and commit the lock file |
 

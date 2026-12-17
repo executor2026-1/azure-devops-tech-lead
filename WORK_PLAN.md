@@ -23,9 +23,12 @@ Everything below exists in this repository and passes local static validation.
 | Plan integrity | tree-bound artifacts, checksum/env/backend/version/TTL gates, no-plan-in-apply guard |
 | Security | Checkov blocking, pinned Actions, minimal `permissions`, documented suppressions and risks |
 | Docs | architecture + 6 ADRs, security, deployment, team conventions, PR checklist, AI usage, CTO summary |
+| Real Azure deployment | `bootstrap`, `shared` and `environments/dev` applied with explicit approvals; DEV Container App healthy and HTTPS 200 (placeholder image) |
+| GitHub protection | `prod` environment reviewer + main-only branch policy; branch protection on `main` (PR review + Code Owners + required checks, no force push/delete); fork PR approval `all_external_contributors`; merge commit/squash only |
 
-**Not delivered:** any Azure deployment. Nothing has been applied to a
-subscription; see `README.md` §13.
+**Not delivered:** PROD has **not** been applied to Azure, the real API image and
+configuration are not wired yet, and no client PR review has been performed (URL
+not provided). See `README.md` §13.
 
 ---
 
@@ -40,7 +43,7 @@ subscription; see `README.md` §13.
 
 ---
 
-## T1 — First DEV deployment (P0, A, 0.5 day)
+## T1 — First DEV deployment (P0, A, 0.5 day) — **DONE (verified)**
 
 **Description.** Run bootstrap and shared manually in a real subscription,
 configure the GitHub variables and environments, merge a trivial PR and let
@@ -52,20 +55,30 @@ repository admin rights.
 **Expected outcome.** DEV platform exists: container registry, environment,
 Container App, Key Vault, workspace, identity.
 
+**Completion evidence.** Bootstrap, shared and DEV were applied in subscription
+`86af620c-5015-4222-bc49-1e7756bcbdd0` (Sweden Central). `terraform apply` of
+the reviewed no-change plan in run `50169181860` succeeded; the smoke check
+confirmed Container App `tlead-dev-ca` `Succeeded`, revision `Running`/`Healthy`
+and HTTPS 200. `az ad app credential list` is empty for all three identities.
+The only follow-up is the real application image/port/configuration (T2).
+
 **Acceptance criteria.**
-- `bootstrap` outputs are recorded in the runbook and GitHub variables.
-- `terraform-apply-dev.yml` succeeds applying the reviewed plan.
-- `az containerapp show ... provisioningState` is `Succeeded`.
-- A second run produces an empty plan (no drift).
-- No stored credential exists: `az ad app credential list` is empty for all three
-  identities.
+- [x] `bootstrap` outputs are recorded in the runbook and GitHub variables.
+- [x] `terraform-apply-dev.yml` succeeds applying the reviewed plan.
+- [x] `az containerapp show ... provisioningState` is `Succeeded`.
+- [x] A second run produces an empty plan (no drift) — verified by PR #3 and
+      apply run `50169181860`.
+- [x] No stored credential exists: `az ad app credential list` is empty for all
+      three identities.
 
 ---
 
 ## T2 — Real image + application configuration (P0, B, 1 day)
 
 **Description.** Wire the actual API image: build/push pipeline (or first manual
-push), correct `target_port`, env vars, and secrets in Key Vault.
+push), correct `target_port`, env vars, and secrets in Key Vault. DEV currently
+runs the public `containerapps-helloworld` sample image on target port 80;
+PROD still uses the module default port 8080 until confirmed.
 
 **Depends on:** T1, application repository access, application team input.
 
@@ -80,21 +93,22 @@ push), correct `target_port`, env vars, and secrets in Key Vault.
 
 ---
 
-## T3 — First PROD deployment (P0, A, 0.5 day)
+## T3 — First PROD deployment (P0, A, 0.5 day) — **NOT APPLIED**
 
 **Description.** Provision PROD through the approval flow: PR, reviewed plan,
-merge, dispatch, approve, apply.
+merge, dispatch, approve, apply. A reviewed plan exists from PR #3
+(`prod`: 5 resources to create), but no PROD resources have been applied.
 
 **Depends on:** T1, T2, `prod` environment with one required reviewer.
 
 **Expected outcome.** PROD runs the same image as DEV, with stricter settings.
 
 **Acceptance criteria.**
-- `prod` environment enforces 1 required reviewer and `main`-only deployment
-  (already configured; verified through the API).
-- Apply used the plan artifact whose `tree_sha` equals `main`'s tree.
-- A tampered artifact and a >24h old artifact were both rejected in a drill.
-- PROD Key Vault has purge protection on and 90-day soft delete.
+- [x] `prod` environment enforces 1 required reviewer and `main`-only deployment
+      (verified through the API).
+- [ ] Apply used the plan artifact whose `tree_sha` equals `main`'s tree.
+- [ ] A tampered artifact and a >24h old artifact were both rejected in a drill.
+- [ ] PROD Key Vault has purge protection on and 90-day soft delete.
 
 ---
 
@@ -327,9 +341,9 @@ main (branch)
 and `actions/download-artifact@v4` SHAs trigger a Node.js 20 deprecation warning
 in CI. Newer majors exist (`checkout` v7, `upload-artifact` v7,
 `download-artifact` v8, `setup-terraform` v4, `azure/login` v3) but their inputs
-changed and the apply workflows cannot be exercised without Azure.
+changed. DEV now exists to exercise the apply path; PROD still does not.
 
-**Depends on:** T1/T3 (a real environment to test apply paths).
+**Depends on:** T1/T3 (DEV is available for testing; PROD after T3).
 
 **Expected outcome.** All Actions pinned to current majors by commit SHA, no
 deprecation annotations.
@@ -342,43 +356,48 @@ deprecation annotations.
 
 ---
 
-## T17 — Enable `prevent_self_review` on `prod` (P0, A, 0.25 day)
+## T17 — Add a second reviewer and remove the admin bypass (P0, A, 0.25 day)
 
-**Description.** The `prod` environment now requires one reviewer, but
-`prevent_self_review` is `false` because the repository has a single collaborator
-— enabling it today would make every PROD deployment impossible to approve. The
-gate guarantees an explicit approval step but not a second pair of eyes.
+**Description.** The `prod` environment requires one reviewer and `main` is
+protected, but the repository has a single collaborator: `prevent_self_review` is
+`false`, branch protection review approval cannot be satisfied by the author, and
+`enforce_admins` is `false` so the sole administrator can bypass the gates with
+`--admin`. The gates guarantee explicit actions and block accidental direct
+pushes, but are not yet a true two-person control.
 
 **Depends on:** the second engineer having write access to the repository.
 
-**Expected outcome.** PROD deployments require approval from a person other than
-the one who dispatched the deploy.
+**Expected outcome.** PROD deployments and merges require approval from a person
+other than the one who opened the change or dispatched the deploy.
 
 **Acceptance criteria.**
-- A second collaborator exists and is a required reviewer on `prod`.
+- A second collaborator exists and is a required reviewer on `prod` and a Code
+  Owner for the protected paths.
 - `prevent_self_review` is `true` and verified through the API
   (`gh api /repos/<repo>/environments/prod`).
-- A drill confirms the dispatcher cannot self-approve.
+- Branch protection has `enforce_admins=true` (or a ruleset with no bypass), and
+  a drill confirms the dispatcher/author cannot self-approve or admin-merge.
 - `docs/security.md` §7 risk row removed; `docs/deployment.md` updated.
 
 ---
 
-## T18 — Tighten fork-PR approval for the public repository (P1, A, 0.1 day)
+## T18 — Tighten fork-PR approval for the public repository — **RESOLVED**
 
 **Description.** The repository is public, so fork PRs are possible. The Actions
-approval policy is currently `first_time_contributors` (verified through the
-API); it should be `all_external_contributors` so no outside fork can run a
-workflow without a maintainer approving it.
+approval policy was `first_time_contributors`; it is now
+`all_external_contributors`, so no workflow from an external fork runs without a
+maintainer approving it.
 
-**Depends on:** nothing (repository admin rights).
-
-**Expected outcome.** Any fork PR workflow requires maintainer approval.
+**Resolution.** Applied through the repository API with explicit approval:
+`GET /repos/executor2026-1/azure-devops-tech-lead/actions/permissions/fork-pr-contributor-approval`
+returns `{"approval_policy":"all_external_contributors"}`. Branch protection and
+merge settings were configured in the same maintenance window.
 
 **Acceptance criteria.**
-- `gh api /repos/<repo>/actions/permissions/fork-pr-contributor-approval` reports
-  `approval_policy: all_external_contributors`.
-- A fork PR is confirmed to wait for approval before any job runs.
-- `docs/security.md` §2 updated to the verified setting.
+- [x] `approval_policy: all_external_contributors` verified through the API.
+- [ ] A fork PR is confirmed to wait for approval before any job runs (needs a
+      real external contributor account; documented procedure to repeat).
+- [x] `docs/security.md` §2 updated to the verified setting.
 
 ---
 
@@ -399,6 +418,7 @@ T2 ──► T4 ──► T16 (after T3 too)
 T17 ──► second engineer has write access (independent of T1–T3)
 
 T15 ──► RESOLVED (repository made public; rules applied and verified)
+T18 ──► RESOLVED (fork approval policy set; branch protection configured)
 ```
 
 Rough effort: P0 ≈ 2 days, P1 ≈ 5.5 days, P2 ≈ 6.5 days. With two engineers in

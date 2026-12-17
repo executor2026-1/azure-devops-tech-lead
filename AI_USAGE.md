@@ -8,7 +8,7 @@ defect has been invented for illustration.
 
 | Tool | Model | Where it was used | What it could not do |
 | --- | --- | --- | --- |
-| OpenCode (terminal coding agent) | DeepSeek V4.1 Flash Free | Whole implementation: reading `AGENTS.md`, designing the architecture, writing Terraform modules and root configurations, writing the four GitHub Actions workflows and helper scripts, writing documentation, running local validation. Later deployment session: inspecting the local Azure CLI session and real Terraform plans, running bootstrap/shared applies **only after explicit per-step user approval**, diagnosing provider/CI errors, preparing the first DEV pull request | Could not initiate Azure login on its own; never allowed to apply, merge or destroy without explicit user authorization; never saw state files or secret values; PROD not applied |
+| OpenCode (terminal coding agent) | DeepSeek V4.1 Flash Free | Whole implementation: reading `AGENTS.md`, designing the architecture, writing Terraform modules and root configurations, writing the four GitHub Actions workflows and helper scripts, writing documentation, running local validation. Later deployment session: inspecting the local Azure CLI session and real Terraform plans, running bootstrap/shared applies and CI-triggered DEV applies **only after explicit per-step user approval**, diagnosing provider/CI errors, fixing smoke-check and drift issues, configuring GitHub protection settings after explicit approval | Could not initiate Azure login on its own; never allowed to apply, merge or destroy without explicit user authorization; never saw state files or secret values; PROD not applied |
 
 No other AI tool was used for this delivery. During the deployment stage the
 agent used the operator's existing Azure CLI and GitHub CLI sessions on the
@@ -89,6 +89,13 @@ of the record; the originals are the conversation history):
 13. *"Yes, merge PR #2 (recommended)"* — explicit approval to merge the fix
     for the DEV target port and smoke check into `main` and apply the reviewed
     plan to DEV.
+14. *"Yes, merge PR #3 (recommended)"* — explicit approval to merge the smoke-check
+    recovery and Consumption workload-profile fix; the merge triggered the green
+    DEV apply run `50169181860`.
+15. *"Yes, configure protection (recommended)"* — explicit approval to set the
+    fork PR approval policy (`all_external_contributors`), branch protection on
+    `main` (PR review, Code Owner review, required status checks, no force
+    push/delete) and merge settings (merge/squash only, no rebase).
 
 Prompts that will be needed for the remaining work (for example the PR review,
 which requires the real PR URL) are **not** listed here, because they have not
@@ -122,12 +129,15 @@ watch for, not to discredit the tooling.
 | 18 | Assumed the read-only plan identity (`Reader` on the resource groups) could refresh a deployed Container App | The next PR plan failed with `Error: retrieving secrets for Container App ... listSecrets`: the azurerm provider calls `listSecrets` during refresh even when no secrets are configured | Added a subscription-scoped custom role definition with only `Microsoft.App/containerApps/listSecrets/action` and assigned it to the plan identity on DEV/PROD RGs. Rejected the broader `Container Apps Operator` role because its wildcard also grants log streaming and exec |
 | 19 | The first version of `scripts/smoke-check.sh` gave up after 600 s, but an ingress-only change (`target_port`) does not create a new revision; the old failed revision stayed `ActivationFailed` until Azure's next reconciliation cycle | The PR #2 DEV apply step succeeded, then the smoke check failed after 600 s while the revision was still `ActivationFailed`; a manual check minutes later showed `Running`/`Healthy` and HTTP 200 | Increased the timeout to 900 s and added one guarded `az containerapp revision restart` after 120 s if the ready revision is still unhealthy. The restart is operational recovery, does not change infrastructure, and cannot make a broken image healthy |
 | 20 | The `container-app` module omitted the default `Consumption` workload profile, so Azure created it but the provider planned to remove it on every plan (and `workload_profile_name` on the Container App drifted with it) | The post-fix PR #3 plan still showed updates for DEV even though PR #2 had just applied the same changes; inspecting the plan JSON showed only `workload_profile` and then `workload_profile_name` | Added an explicit `workload_profile { name = "Consumption", workload_profile_type = "Consumption" }` block without min/max counts (not supported for Consumption and otherwise a source of drift) and pinned `workload_profile_name = "Consumption"` on the Container App. Re-planned to confirm no changes |
+| 21 | Assumed the subscription was already registered for `Microsoft.App` like the other providers | First DEV apply failed with `409 MissingSubscriptionRegistration: The subscription is not registered to use namespace 'Microsoft.App'` | Registered the provider once after explicit approval (`az provider register --namespace Microsoft.App --wait`) and documented the provider prerequisites in `bootstrap/terraform/README.md` and `docs/deployment.md` |
+| 22 | Documentation described branch protection and fork hardening as requirements, but the repository actually had no protection on `main` and the fork approval policy was `first_time_contributors` (public repository) | A read-only API check (`branches/main/protection`, `fork-pr-contributor-approval`) returned `Branch not protected` and `first_time_contributors`; caught while preparing the final deployment-state documentation | After explicit approval, configured `all_external_contributors`, branch protection on `main` (PR + Code Owner review + required checks, no force push/delete), merge methods merge/squash only, and documented the single-collaborator admin bypass as T17 |
 
 What was **not** mismanaged: no validation result was fabricated. The commands
-in `README.md` §13 were actually executed; the first real deployment (bootstrap,
-shared) was run only after explicit approval, and failed steps/errors are recorded
-above. `terraform destroy` was never executed, and the dangerous state-blob
-replacement plan (#15) was rejected before apply.
+in `README.md` §13 were actually executed; every real deployment step (bootstrap,
+shared, DEV apply, GitHub settings) was run only after explicit approval, and
+failed steps/errors are recorded above. `terraform destroy` was never executed,
+the dangerous state-blob replacement plan (#15) was rejected before apply, and
+PROD was never applied.
 
 ## 5. Human review requirements
 
