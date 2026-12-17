@@ -187,4 +187,4 @@ jobs:
           app=$(terraform output -raw container_app_name)
           rg=$(terraform output -raw resource_group_name)
           bash "${GITHUB_WORKSPACE}/scripts/smoke-check.sh" \
-            --name "$app" --resource-group "$rg" --timeout 600
+            --name "$app" --resource-group "$rg" --timeout 900

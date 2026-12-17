@@ -26,14 +26,14 @@ Terraform state file content or Key Vault secret was sent to the model.
 | GitHub Actions workflows | Full implementation incl. plan-integrity gates | Reviewed the PROD protection model |
 | Local validation | Ran `fmt`, `init -backend=false`, `validate`, Checkov, script tests | No Azure validation possible in this environment |
 | Documentation | Drafted all Markdown | Reviewed/tracked against the real repository and deployment evidence |
-| First real deployment | Prepared gitignored tfvars/backend, reviewed plans, executed bootstrap and shared applies after explicit approval, diagnosed provider/CI errors | Approved each apply step, selected `swedencentral` after West Europe returned `RequestDisallowedByAzure`, approved GitHub repository variables and federated credential update |
+| First real deployment | Prepared gitignored tfvars/backend, reviewed plans, executed bootstrap, shared and CI-driven DEV applies after explicit approval, diagnosed provider/CI errors | Approved each apply/merge step, selected `swedencentral` after West Europe returned `RequestDisallowedByAzure`, approved GitHub repository variables, federated credential update and custom role |
 | CI failure diagnosis | Read the failed plan run log, identified immutable OIDC subject format for a repository created after 2026-07-15 | Confirmed the cause against GitHub/Microsoft documentation and approved the credential update |
 
 AI acted as an implementation accelerator on a design that was explicitly
 approved in conversation. The security-relevant decisions (OIDC trust subjects,
-per-blob state RBAC, "apply the tree-bound plan", no subscription-scope RBAC)
-were stated as requirements or agreed before code was written; they were not
-delegated to the model.
+per-environment state container RBAC, "apply the tree-bound plan", no
+subscription-scope RBAC) were stated as requirements or agreed before code was
+written; they were not delegated to the model.
 
 ## 3. Important prompts
 
@@ -86,6 +86,9 @@ of the record; the originals are the conversation history):
 12. *"Yes, create the custom role (recommended)"* — explicit approval to add
     the one-action `tlead-container-app-secrets-reader` role definition and
     assign it to the plan identity on the DEV/PROD resource groups.
+13. *"Yes, merge PR #2 (recommended)"* — explicit approval to merge the fix
+    for the DEV target port and smoke check into `main` and apply the reviewed
+    plan to DEV.
 
 Prompts that will be needed for the remaining work (for example the PR review,
 which requires the real PR URL) are **not** listed here, because they have not
@@ -117,6 +120,8 @@ watch for, not to discredit the tooling.
 | 16 | Assumed blob-scoped `Storage Blob Data Contributor` would let the azurerm backend operate on a single state blob | First real CI plan run authenticated via OIDC and then failed in `terraform init` with `403 AuthorizationPermissionMismatch` on `listing blobs`: the backend lists the container during init | Replaced blob-scoped RBAC with one dedicated state container per root (`tfstate-dev`, `tfstate-prod`, `tfstate-shared`; `tfstate` for bootstrap), container-scoped roles, removed the obsolete blob resources from bootstrap state without deleting data, migrated `shared` state with `terraform init -migrate-state`, and re-verified `No changes` |
 | 17 | DEV used the module default `target_port = 8080` with the public placeholder image, which listens on 80; the smoke check only asserted `provisioningState == Succeeded` | After the first successful DEV apply the Container App was `Succeeded` but the revision stayed `Activating`, startup probes failed, and the public URL returned 504; the weak smoke check still passed | Changed the DEV default target port to 80 for the placeholder image, documented the real-port requirement, and replaced the smoke check with `scripts/smoke-check.sh` (ready revision, `Running`, `Healthy`, non-5xx endpoint). A first version of the script read only the first line of a multi-value `az -o tsv` query and was corrected before commit |
 | 18 | Assumed the read-only plan identity (`Reader` on the resource groups) could refresh a deployed Container App | The next PR plan failed with `Error: retrieving secrets for Container App ... listSecrets`: the azurerm provider calls `listSecrets` during refresh even when no secrets are configured | Added a subscription-scoped custom role definition with only `Microsoft.App/containerApps/listSecrets/action` and assigned it to the plan identity on DEV/PROD RGs. Rejected the broader `Container Apps Operator` role because its wildcard also grants log streaming and exec |
+| 19 | The first version of `scripts/smoke-check.sh` gave up after 600 s, but an ingress-only change (`target_port`) does not create a new revision; the old failed revision stayed `ActivationFailed` until Azure's next reconciliation cycle | The PR #2 DEV apply step succeeded, then the smoke check failed after 600 s while the revision was still `ActivationFailed`; a manual check minutes later showed `Running`/`Healthy` and HTTP 200 | Increased the timeout to 900 s and added one guarded `az containerapp revision restart` after 120 s if the ready revision is still unhealthy. The restart is operational recovery, does not change infrastructure, and cannot make a broken image healthy |
+| 20 | The `container-app` module omitted the default `Consumption` workload profile, so Azure created it but the provider planned to remove it on every plan (and `workload_profile_name` on the Container App drifted with it) | The post-fix PR #3 plan still showed updates for DEV even though PR #2 had just applied the same changes; inspecting the plan JSON showed only `workload_profile` and then `workload_profile_name` | Added an explicit `workload_profile { name = "Consumption", workload_profile_type = "Consumption" }` block without min/max counts (not supported for Consumption and otherwise a source of drift) and pinned `workload_profile_name = "Consumption"` on the Container App. Re-planned to confirm no changes |
 
 What was **not** mismanaged: no validation result was fabricated. The commands
 in `README.md` §13 were actually executed; the first real deployment (bootstrap,
