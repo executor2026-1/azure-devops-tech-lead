@@ -195,9 +195,13 @@ GitHub Actions job ──(id-token: write)──► github.com OIDC ──► En
 
 | Identity | `sub` claim | Control-plane access |
 | --- | --- | --- |
-| plan | `repo:<org>/<repo>:pull_request` | `Reader` on 3 RGs |
-| dev | `repo:<org>/<repo>:environment:dev` | `Contributor` + RBAC admin on `tlead-dev-rg` |
-| prod | `repo:<org>/<repo>:environment:prod` | `Contributor` + RBAC admin on `tlead-prod-rg` |
+| plan | `repo:<owner>@<owner_id>/<repo>@<repo_id>:pull_request` | `Reader` on 3 RGs |
+| dev | `repo:<owner>@<owner_id>/<repo>@<repo_id>:environment:dev` | `Contributor` + RBAC admin on `tlead-dev-rg` |
+| prod | `repo:<owner>@<owner_id>/<repo>@<repo_id>:environment:prod` | `Contributor` + RBAC admin on `tlead-prod-rg` |
+
+GitHub repositories created after 2026-07-15 use immutable OIDC subjects that
+embed the owner and repository IDs (`github_owner_id`, `github_repository_id`
+in bootstrap). Legacy name-based subjects are supported by leaving both null.
 
 No client secret, no storage key, no PAT. The `environment:` subjects only match
 when a job declares that GitHub Environment — which is the same object that holds

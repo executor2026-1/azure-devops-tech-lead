@@ -94,6 +94,28 @@ variable "github_repository" {
   type        = string
 }
 
+variable "github_owner_id" {
+  description = "Numeric GitHub owner (user or organisation) ID used in immutable OIDC subject claims. Leave null only for legacy name-based subjects."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.github_owner_id == null || can(regex("^[0-9]+$", var.github_owner_id))
+    error_message = "github_owner_id must be a numeric ID when set."
+  }
+}
+
+variable "github_repository_id" {
+  description = "Numeric GitHub repository ID used in immutable OIDC subject claims. Leave null only for legacy name-based subjects."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.github_repository_id == null || can(regex("^[0-9]+$", var.github_repository_id))
+    error_message = "github_repository_id must be a numeric ID when set."
+  }
+}
+
 variable "dev_environment_name" {
   description = "GitHub Environment name for DEV. Used in the OIDC subject: repo:<org>/<repo>:environment:dev."
   type        = string

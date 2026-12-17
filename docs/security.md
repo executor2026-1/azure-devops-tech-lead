@@ -21,12 +21,17 @@
 
 | Actor | How it authenticates | Scope |
 | --- | --- | --- |
-| `gh-<repo>-plan` | GitHub OIDC, `sub = repo:<org>/<repo>:pull_request` | `Reader` on 3 RGs; blob contributor on 3 state blobs |
-| `gh-<repo>-dev` | GitHub OIDC, `sub = repo:<org>/<repo>:environment:dev` | `Contributor` + RBAC admin on `tlead-dev-rg`; `Reader` on shared RG; blob contributor on `dev.tfstate` |
-| `gh-<repo>-prod` | GitHub OIDC, `sub = repo:<org>/<repo>:environment:prod` | `Contributor` + RBAC admin on `tlead-prod-rg`; `Reader` on shared RG; blob contributor on `prod.tfstate` |
+| `gh-<repo>-plan` | GitHub OIDC, `sub = repo:<org>@<owner_id>/<repo>@<repo_id>:pull_request` | `Reader` on 3 RGs; blob contributor on 3 state blobs |
+| `gh-<repo>-dev` | GitHub OIDC, `sub = repo:<org>@<owner_id>/<repo>@<repo_id>:environment:dev` | `Contributor` + RBAC admin on `tlead-dev-rg`; `Reader` on shared RG; blob contributor on `dev.tfstate` |
+| `gh-<repo>-prod` | GitHub OIDC, `sub = repo:<org>@<owner_id>/<repo>@<repo_id>:environment:prod` | `Contributor` + RBAC admin on `tlead-prod-rg`; `Reader` on shared RG; blob contributor on `prod.tfstate` |
 | Container App runtime | User-assigned managed identity (`tlead-dev-id`, `tlead-prod-id`) | `AcrPull` on the registry; `Key Vault Secrets User` on its own vault |
 | Terraform backend | Same OIDC identity as the job | `Storage Blob Data Contributor` on its own state blob |
 | Bootstrap operator | Human `az login` | Subscription-level, one-time |
+
+GitHub repositories created after 2026-07-15 include the immutable owner and
+repository IDs in the `sub` claim. `bootstrap` builds that format when
+`github_owner_id` and `github_repository_id` are set, and the legacy
+`repo:<org>/<repo>:...` format when they are null.
 
 `ARM_CLIENT_SECRET` is never set. The workflows set `ARM_USE_OIDC=true` and let
 `azure/login` exchange the GitHub token for a short-lived Azure access token.

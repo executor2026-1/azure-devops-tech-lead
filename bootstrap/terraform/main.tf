@@ -25,21 +25,32 @@ locals {
     shared = var.shared_resource_group_name
   }
 
+  # GitHub repositories created after 2026-07-15 emit immutable OIDC subject
+  # claims that include the owner and repository IDs:
+  #   repo:<owner>@<owner_id>/<repo>@<repo_id>:...
+  # Older repositories use the name-based format unless they opted in.
+  # Set github_owner_id and github_repository_id for immutable repositories.
+  github_subject_prefix = (
+    var.github_owner_id != null && var.github_repository_id != null
+    ? "repo:${var.github_organization}@${var.github_owner_id}/${var.github_repository}@${var.github_repository_id}"
+    : "repo:${var.github_organization}/${var.github_repository}"
+  )
+
   # One federated identity per trust relationship. The subject is the only
   # thing that distinguishes them, and it is what prevents a DEV job from
   # obtaining PROD credentials.
   identities = {
     plan = {
       suffix  = "plan"
-      subject = "repo:${var.github_organization}/${var.github_repository}:pull_request"
+      subject = "${local.github_subject_prefix}:pull_request"
     }
     dev = {
       suffix  = "dev"
-      subject = "repo:${var.github_organization}/${var.github_repository}:environment:${var.dev_environment_name}"
+      subject = "${local.github_subject_prefix}:environment:${var.dev_environment_name}"
     }
     prod = {
       suffix  = "prod"
-      subject = "repo:${var.github_organization}/${var.github_repository}:environment:${var.prod_environment_name}"
+      subject = "${local.github_subject_prefix}:environment:${var.prod_environment_name}"
     }
   }
 
@@ -130,6 +141,15 @@ resource "azurerm_storage_blob" "state" {
   storage_container_id = azurerm_storage_container.state.id
   type                 = "Block"
   source_content       = ""
+
+  # Bootstrap only ensures the blob exists so blob-scoped RBAC can be assigned.
+  # Its content is owned by the Terraform backend of the corresponding root:
+  # managing it here would replace the blob (and destroy live state) on every
+  # plan once a root has written its state file.
+  lifecycle {
+    ignore_changes  = [content_md5, content_type, size]
+    prevent_destroy = true
+  }
 }
 
 resource "azuread_application" "github" {

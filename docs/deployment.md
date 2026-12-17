@@ -193,6 +193,7 @@ any workflow.
 | `No non-expired plan artifact 'plan-prod-<tree>' found` | PR was merged without a successful plan for that tree, or the PR plan expired (7-day artifact retention) | Open a PR that touches the environment to regenerate the plan, then re-dispatch apply |
 | `git tree mismatch` | `main` moved after the PR plan (e.g. a concurrent merge changed the same files) | Re-run the plan on the current `main` via a follow-up PR |
 | `AADSTS70021: No matching federated identity record` | Wrong environment declared, or the repository was renamed | Check the job's `environment:` and re-apply `bootstrap` |
+| `AADSTS700213: No matching federated identity record ... subject repo:<org>@<owner_id>/<repo>@<repo_id>:...` | Repository created after 2026-07-15 uses immutable subject claims, but bootstrap has name-based subjects | Set `github_owner_id` / `github_repository_id` in bootstrap and re-apply; `gh api repos/<org>/<repo> --jq '{owner_id: .owner.id, repo_id: .id}'` |
 | `Error building account: ... 403` on `terraform init` | Missing blob permission for the identity | Compare with the RBAC table in `bootstrap/README.md` |
 | `BlobAlreadyExists` / lease error | Concurrent run or aborted run holding the lease | `terraform force-unlock <lock-id>` after confirming no run is active |
 | `terraform validate` fails only in CI | `.terraform.lock.hcl` out of date (`-lockfile=readonly`) | Run `terraform init -upgrade` locally for that root and commit the lock file |

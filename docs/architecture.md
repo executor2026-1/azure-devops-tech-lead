@@ -114,6 +114,9 @@ recovery from a corrupted state.
 **Decision.** Separate app registrations for plan (`pull_request` subject), DEV
 (`environment:dev` subject) and PROD (`environment:prod` subject). Workload
 Identity Federation only; no client secrets, no service-principal passwords.
+Subject matching uses the immutable format (`repo:<owner>@<owner_id>/<repo>@<repo_id>:...`)
+for repositories created after 2026-07-15, and the legacy name-based format when
+no IDs are configured.
 
 **Why.** The `sub` claim is the only thing that distinguishes a DEV job from a
 PROD job. Binding DEV to `environment:dev` and PROD to `environment:prod` means

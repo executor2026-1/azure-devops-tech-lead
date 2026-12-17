@@ -34,9 +34,15 @@ subscription-level rights (`Owner` or `User Access Administrator` +
 
 | Identity | Subject |
 | --- | --- |
-| plan | `repo:<org>/<repo>:pull_request` |
-| dev | `repo:<org>/<repo>:environment:dev` |
-| prod | `repo:<org>/<repo>:environment:prod` |
+| plan | `repo:<org>@<owner_id>/<repo>@<repo_id>:pull_request` |
+| dev | `repo:<org>@<owner_id>/<repo>@<repo_id>:environment:dev` |
+| prod | `repo:<org>@<owner_id>/<repo>@<repo_id>:environment:prod` |
+
+Repositories created after 2026-07-15 emit immutable OIDC subject claims with
+the numeric owner and repository IDs embedded (`github_owner_id`,
+`github_repository_id`). If both variables are null, bootstrap builds the legacy
+name-based subjects `repo:<org>/<repo>:...` instead. The ID-bearing format cannot
+be recycled if the owner or repository is renamed.
 
 The `environment:` subjects only work because the apply workflows declare
 `environment: dev` / `environment: prod`. A job without the environment
@@ -100,13 +106,18 @@ cp terraform.tfvars.example terraform.tfvars   # set state_storage_account_name,
   yet" and initialises it on first use, while the blob has to exist so that
   blob-scoped role assignments can be created before the first CI run. Never put
   placeholder bytes in them: a non-empty invalid state file would break
-  `terraform init`.
+  `terraform init`. After creation, blob content is owned by each root's
+  backend: bootstrap ignores `content_md5`/`content_type`/`size` and sets
+  `prevent_destroy` so a later bootstrap plan never replaces a live state blob.
 - Blob versioning and soft delete are enabled; the container is private.
 - Public network access stays enabled because GitHub-hosted runners have dynamic
   IPs. See `docs/security.md` for the accepted risk and the private-endpoint
   path.
 - Changing the GitHub repository name or organisation invalidates the OIDC
   subjects. Re-apply bootstrap with the new values and update the workflow
-  references.
+  references. If the repository is recreated, `github_owner_id`/
+  `github_repository_id` also change; update them and re-apply. Repositories
+  created after 2026-07-15 use immutable subject claims by default, so both IDs
+  are required to avoid `AADSTS700213` on `azure/login`.
 - This configuration is **never** applied by CI. It is the layer that grants CI
   its permissions.
