@@ -17,7 +17,8 @@ acr_resource_group_name       = "tlead-shared-rg"
 container_image = "mcr.microsoft.com/azuredocs/containerapps-helloworld:latest"
 
 # PLACEHOLDER: confirm the real listening port with the application team.
-target_port = 8080
+# The public sample image listens on 80; the real API may use 8080.
+target_port = 80
 
 cpu          = 0.5
 memory       = "1Gi"

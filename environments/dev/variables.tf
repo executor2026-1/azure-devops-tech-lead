@@ -112,9 +112,9 @@ variable "external_enabled" {
 }
 
 variable "target_port" {
-  description = "Container listening port (placeholder: confirm with the application team)."
+  description = "Container listening port. DEV uses the public placeholder image, which listens on 80; the real API port must be confirmed with the application team."
   type        = number
-  default     = 8080
+  default     = 80
 }
 
 variable "env_vars" {

@@ -137,12 +137,5 @@ jobs:
           set -euo pipefail
           app=$(terraform output -raw container_app_name)
           rg=$(terraform output -raw resource_group_name)
-          state=$(az containerapp show --name "$app" --resource-group "$rg" \
-            --query properties.provisioningState -o tsv)
-          echo "Container App ${app} provisioningState=${state}"
-          az containerapp revision list --name "$app" --resource-group "$rg" \
-            --query "[?properties.active].{revision:name,state:properties.runningState}" -o table
-          [[ "$state" == "Succeeded" ]] || {
-            echo "::error::Container App ${app} is not in Succeeded state (${state})."
-            exit 1
-          }
+          bash "${GITHUB_WORKSPACE}/scripts/smoke-check.sh" \
+            --name "$app" --resource-group "$rg" --timeout 600
