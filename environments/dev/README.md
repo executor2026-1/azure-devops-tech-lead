@@ -20,7 +20,7 @@ PROD; differences come only from variables (`terraform.tfvars`).
 
 ## State
 
-- Backend: Azure Storage, `dev.tfstate`
+- Backend: Azure Storage container `tfstate-dev`, key `dev.tfstate`
 - Locking: Azure Blob lease (native to the azurerm backend)
 - Auth to state: Entra ID (`use_azuread_auth = true`), storage account keys are disabled
 
@@ -47,3 +47,12 @@ terraform validate
 
 Deployed by `.github/workflows/terraform-apply-dev.yml` on merge to `main`,
 using the plan reviewed in the pull request. See `docs/deployment.md`.
+
+## Container image
+
+The plan workflow sets `image_tag` to the pull request head SHA, so by default
+the image is `<acr>/api:<head sha>`. When the application image does not exist
+yet in the shared registry, set the repository variable
+`DEV_CONTAINER_IMAGE` to a full public placeholder reference (no registry
+credentials are configured for images outside the shared ACR). Remove the
+override once CI publishes a real image to `tleadacr.azurecr.io`.

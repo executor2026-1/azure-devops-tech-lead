@@ -17,10 +17,16 @@ state_storage_account_name = "tleadtfstate<suffix>"
 state_container_name       = "tfstate"
 state_replication_type     = "GRS"
 state_soft_delete_days     = 30
-state_keys                 = ["dev.tfstate", "prod.tfstate", "shared.tfstate"]
 
 github_organization = "<github-org>"
 github_repository   = "azure-devops-tech-lead"
+
+# Repositories created after 2026-07-15 emit immutable OIDC subject claims
+# (repo:<owner>@<owner_id>/<repo>@<repo_id>:...). Look the IDs up with:
+#   gh api repos/<owner>/<repo> --jq '{owner_id: .owner.id, repo_id: .id}'
+# Leave both null only for a legacy repository that uses name-based subjects.
+github_owner_id      = null
+github_repository_id = null
 
 dev_environment_name  = "dev"
 prod_environment_name = "prod"

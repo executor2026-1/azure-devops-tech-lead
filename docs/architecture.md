@@ -15,20 +15,20 @@ CI (build/push), Kubernetes, and per-service granularity. Those are planned in
 
 ```
 ┌──────────────────────────────────────────────────────────────────────┐
-│ bootstrap/terraform            state: bootstrap.tfstate              │
+│ bootstrap/terraform        state: tfstate/bootstrap.tfstate          │
 │ resource groups · state storage · OIDC identities · RBAC             │
 │ applied manually, once, with subscription-level rights                │
 └───────────────┬──────────────────────────────────────────────────────┘
                 │ grants
 ┌───────────────▼──────────────────────────────────────────────────────┐
-│ shared/terraform               state: shared.tfstate                 │
+│ shared/terraform      state: tfstate-shared/shared.tfstate           │
 │ Azure Container Registry · per-env runtime identities · AcrPull      │
 │ applied manually by an operator (rare, deliberate change)            │
 └───────────────┬──────────────────────────────────────────────────────┘
                 │ read-only data sources
 ┌───────────────▼─────────────────────────┐   ┌────────────────────────┐
-│ environments/dev   state: dev.tfstate   │   │ environments/prod      │
-│ CAE · Container App · Key Vault ·       │   │ state: prod.tfstate    │
+│ environments/dev   state: tfstate-dev/  │   │ environments/prod      │
+│ CAE · Container App · Key Vault ·       │   │ state: tfstate-prod/   │
 │ Log Analytics · MI role assignments     │   │ same modules, stricter │
 │ applied by CI after PR review           │   │ applied after approval │
 └─────────────────────────────────────────┘   └────────────────────────┘
@@ -70,8 +70,9 @@ No module changes.
 
 `<prefix>-<env>-<suffix>`: `tlead-dev-cae`, `tlead-prod-kv`, `tlead-dev-law`.
 Shared resources use the `shared` scope instead of an environment
-(`tleadacr`, `tlead-shared-rg`). Terraform state keys follow the same idea:
-`dev.tfstate`, `prod.tfstate`, `shared.tfstate`.
+(`tleadacr`, `tlead-shared-rg`). Terraform state uses one container per root
+(`tfstate-dev`, `tfstate-prod`, `tfstate-shared`; `tfstate` for bootstrap)
+with keys `dev.tfstate`, `prod.tfstate`, `shared.tfstate`.
 
 Every resource carries `environment`, `managed_by=terraform`, `owner`,
 `cost_center`. Tags drive cost reporting and are also the fastest way to spot a
@@ -82,38 +83,45 @@ resource that was created outside Terraform.
 ### ADR-001 — Reusable modules, thin environment roots
 
 **Decision.** Five modules (`identity`, `container-registry`, `key-vault`,
-`monitoring`, `container-app`), three root configurations, four state files.
+`monitoring`, `container-app`), four root configurations, four state files.
 
 **Why.** The assignment requires reusable modules and minimal changes to add an
 environment. Duplicating resource definitions per environment would drift within
 a month. A single root with workspaces was rejected: workspaces share the same
 credential scope, which makes "DEV cannot touch PROD" unenforceable.
 
-### ADR-002 — Remote state in Azure Storage, Entra-only, per-blob RBAC
+### ADR-002 — Remote state in Azure Storage, Entra-only, container per root
 
-**Decision.** One storage account, one private container, one blob per root.
+**Decision.** One storage account, one private container per root
+(`tfstate-dev`, `tfstate-prod`, `tfstate-shared`; bootstrap state in `tfstate`).
 Shared keys are disabled, the backend authenticates with Entra ID
 (`use_azuread_auth`), blob versioning and soft delete are on, and each CI
-identity has `Storage Blob Data Contributor` on **its own blob only**.
+identity has `Storage Blob Data Contributor` on **its own state container only**.
 
 **Why.** Blob lease is the native locking mechanism of the azurerm backend; no
-extra component to operate. Per-blob RBAC makes the "separate permissions for
-DEV and PROD state" requirement technically enforced, not conventional:
-`gh-tf-dev` cannot read `prod.tfstate` even if a workflow is edited.
-The blobs are pre-created by bootstrap because Azure requires the scope to exist
-before a role assignment can be created on it.
+extra component to operate. The azurerm backend lists blobs in the container
+during `terraform init`, so a role scoped to a single blob fails with
+`403 AuthorizationPermissionMismatch`. A per-environment container is the
+smallest scope that works and still enforces "separate permissions for DEV and
+PROD state": `gh-tf-dev` has no role on `tfstate-prod` and cannot read
+`prod.tfstate` even if a workflow is edited. Bootstrap creates the containers
+and container-scoped role assignments because the scope must exist before a
+role assignment can be created on it.
 
 **Trade-off.** The plan identity needs `Storage Blob Data Contributor` on all
-three blobs (planning acquires the lease). Granular "lock-only" permission does
-not exist. Mitigation: the plan identity has `Reader` at the control plane, put
-table changes are visible in the Activity Log, and blob versioning allows
-recovery from a corrupted state.
+three environment containers (planning lists blobs and acquires the lease).
+Granular "lock-only" permission does not exist. Mitigation: the plan identity
+has `Reader` at the control plane, put table changes are visible in the Activity
+Log, and blob versioning allows recovery from a corrupted state.
 
 ### ADR-003 — Three OIDC identities, no secrets
 
 **Decision.** Separate app registrations for plan (`pull_request` subject), DEV
 (`environment:dev` subject) and PROD (`environment:prod` subject). Workload
 Identity Federation only; no client secrets, no service-principal passwords.
+Subject matching uses the immutable format (`repo:<owner>@<owner_id>/<repo>@<repo_id>:...`)
+for repositories created after 2026-07-15, and the legacy name-based format when
+no IDs are configured.
 
 **Why.** The `sub` claim is the only thing that distinguishes a DEV job from a
 PROD job. Binding DEV to `environment:dev` and PROD to `environment:prod` means

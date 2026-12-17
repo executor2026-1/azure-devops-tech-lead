@@ -2,6 +2,6 @@
 # The state key is what separates PROD from DEV state.
 resource_group_name  = "tlead-tfstate-rg"
 storage_account_name = "tleadtfstate<unique-suffix>"
-container_name       = "tfstate"
+container_name       = "tfstate-prod"
 key                  = "prod.tfstate"
 use_azuread_auth     = true

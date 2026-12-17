@@ -15,10 +15,10 @@ never be permanently purgeable, even in DEV.
 
 ## State
 
-- Backend: Azure Storage, `prod.tfstate`
-- **Separate** from `dev.tfstate`, with separate OIDC identity and RBAC scope.
-- The DEV identity has no permission on `prod.tfstate` and no permission on
-  `tlead-prod-rg`.
+- Backend: Azure Storage container `tfstate-prod`, key `prod.tfstate`
+- **Separate** from `tfstate-dev`, with separate OIDC identity and container-scoped RBAC.
+- The DEV identity has no permission on `tfstate-prod` / `prod.tfstate` and no
+  permission on `tlead-prod-rg`.
 
 ## Deployment rules
 

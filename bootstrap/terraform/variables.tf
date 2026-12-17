@@ -51,7 +51,7 @@ variable "state_storage_account_name" {
 }
 
 variable "state_container_name" {
-  description = "Blob container that holds Terraform state files."
+  description = "State container prefix. The bootstrap root uses this value as its own container; environment roots use <prefix>-dev, <prefix>-prod and <prefix>-shared."
   type        = string
   default     = "tfstate"
 }
@@ -78,11 +78,6 @@ variable "state_soft_delete_days" {
   }
 }
 
-variable "state_keys" {
-  description = "State blobs to pre-create. Each one gets its own scoped RBAC assignments."
-  type        = list(string)
-  default     = ["dev.tfstate", "prod.tfstate", "shared.tfstate"]
-}
 
 variable "github_organization" {
   description = "GitHub organisation or user that owns the repository."
@@ -92,6 +87,28 @@ variable "github_organization" {
 variable "github_repository" {
   description = "GitHub repository name (without the organisation prefix)."
   type        = string
+}
+
+variable "github_owner_id" {
+  description = "Numeric GitHub owner (user or organisation) ID used in immutable OIDC subject claims. Leave null only for legacy name-based subjects."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.github_owner_id == null || can(regex("^[0-9]+$", var.github_owner_id))
+    error_message = "github_owner_id must be a numeric ID when set."
+  }
+}
+
+variable "github_repository_id" {
+  description = "Numeric GitHub repository ID used in immutable OIDC subject claims. Leave null only for legacy name-based subjects."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.github_repository_id == null || can(regex("^[0-9]+$", var.github_repository_id))
+    error_message = "github_repository_id must be a numeric ID when set."
+  }
 }
 
 variable "dev_environment_name" {

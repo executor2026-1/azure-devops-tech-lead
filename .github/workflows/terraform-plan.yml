@@ -68,6 +68,10 @@ jobs:
       ACR_RESOURCE_GROUP: ${{ vars.TF_SHARED_RESOURCE_GROUP }}
       DEV_RESOURCE_GROUP: ${{ vars.TF_DEV_RESOURCE_GROUP }}
       PROD_RESOURCE_GROUP: ${{ vars.TF_PROD_RESOURCE_GROUP }}
+      # Optional full image reference per environment (e.g. a public placeholder
+      # until the app image exists in ACR). Empty falls back to <acr>/api:<head sha>.
+      DEV_CONTAINER_IMAGE: ${{ vars.DEV_CONTAINER_IMAGE }}
+      PROD_CONTAINER_IMAGE: ${{ vars.PROD_CONTAINER_IMAGE }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
@@ -76,6 +80,11 @@ jobs:
           set -euo pipefail
           case "${ENV_NAME}" in
             dev | prod)
+              if [[ "${ENV_NAME}" == "dev" ]]; then
+                container_image="${DEV_CONTAINER_IMAGE:-}"
+              else
+                container_image="${PROD_CONTAINER_IMAGE:-}"
+              fi
               {
                 echo "TF_VAR_subscription_id=${ARM_SUBSCRIPTION_ID}"
                 echo "TF_VAR_prefix=${PREFIX}"
@@ -87,6 +96,7 @@ jobs:
                 echo "TF_VAR_acr_name=${ACR_NAME}"
                 echo "TF_VAR_acr_resource_group_name=${ACR_RESOURCE_GROUP}"
                 echo "TF_VAR_image_tag=${IMAGE_TAG}"
+                echo "TF_VAR_container_image=${container_image}"
               } >>"$GITHUB_ENV"
               ;;
             shared)
@@ -130,7 +140,7 @@ jobs:
           terraform init -input=false -no-color -lockfile=readonly \
             -backend-config="resource_group_name=${TF_STATE_RG}" \
             -backend-config="storage_account_name=${TF_STATE_SA}" \
-            -backend-config="container_name=${TF_STATE_CONTAINER}" \
+            -backend-config="container_name=${TF_STATE_CONTAINER}-${ENV_NAME}" \
             -backend-config="key=${BACKEND_KEY}" \
             -backend-config="use_azuread_auth=true"
 

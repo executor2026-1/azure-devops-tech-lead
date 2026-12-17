@@ -74,7 +74,7 @@ every infrastructure PR.
 - [ ] Backend key unchanged unless the PR is explicitly a state migration.
 - [ ] A state migration is documented with the exact commands.
 - [ ] No state file, plan file, or backend config committed.
-- [ ] New root configuration has its own state key and its own blob-scoped RBAC.
+- [ ] New root configuration has its own state container (and key) and container-scoped RBAC.
 - [ ] Locking and versioning remain enabled.
 
 ## E. GitHub Actions
