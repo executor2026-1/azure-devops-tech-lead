@@ -54,35 +54,41 @@ Setting up `prod`:
 3. Deployment branches → "Selected branches" → `main`.
 4. Settings → Environments → `dev` → no protection rules.
 
-### Current state of this repository (verified, not assumed)
+### Current state of this repository (verified through the API, not assumed)
+
+```
+$ gh api /repos/<repo>/environments
+dev:  (no protection rules)
+prod: required_reviewers(executor2026-1), branch_policy
+$ gh api /repos/<repo>/environments/prod/deployment-branch-policies
+main (branch)
+```
 
 | Item | State |
 | --- | --- |
 | Environments `dev`, `prod` | created |
-| Required reviewer on `prod` | **not configured** |
-| Deployment branch policy on `prod` | **not configured** |
+| Required reviewer on `prod` | **configured** — 1 user |
+| Deployment branch policy on `prod` | **configured** — `main` only |
+| Repository visibility | **public** |
 
-Both protection rules were attempted through the API and rejected:
+Environment protection rules are only available on public repositories or paid
+plans. The first attempt on a private free-plan repository was rejected with
+`422 "Please ensure the billing plan supports the required reviewers protection
+rule"`, so the repository was made public and both rules then applied without any
+code change — the workflow already declared `environment: prod`.
 
-```
-PUT /repos/.../environments/prod  {reviewers:[...]}
--> 422 "Please ensure the billing plan supports the required reviewers protection rule"
-POST /repos/.../environments/prod/deployment-branch-policies
--> 404
-```
+**`prevent_self_review` is intentionally `false`.** The repository has a single
+collaborator; enabling it would make every PROD deployment impossible to approve.
+The gate therefore guarantees a deliberate, explicit approval step and an
+`environment: prod` OIDC token, but the same person can approve their own
+deployment. Enable `prevent_self_review` as soon as the second engineer has write
+access — that turns it into a true second-person control (`WORK_PLAN.md` T17).
 
-Required reviewers for environments are available on public repositories and on
-paid plans; this repository is **private on a free plan**. Consequences:
-
-- The assignment requirement "Production Apply must require GitHub Environment
-  approval" is **not satisfied** in this repository as it stands.
-- The workflow already declares `environment: prod`, so the moment a reviewer is
-  added (public repo, or plan upgrade) the gate becomes active with no code
-  change.
-- Until then the only human gate before a PROD apply is the manual
-  `workflow_dispatch` plus the reviewed pull request. That is weaker: one person
-  can merge and dispatch without a second pair of eyes. Treat PROD as
-  **not production-ready** until this is resolved (see `WORK_PLAN.md` T15).
+Making the repository public also means the full commit history, including the
+commit author email and `AGENTS.md`, is publicly readable. Nothing sensitive was
+ever committed (verified by scanning every revision for state/variable/backend
+files, private keys and credential-shaped strings), but the exposure is a fact
+worth knowing.
 
 ### Branch protection / ruleset on `main`
 

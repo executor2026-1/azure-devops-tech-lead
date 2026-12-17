@@ -91,7 +91,7 @@ merge, dispatch, approve, apply.
 
 **Acceptance criteria.**
 - `prod` environment enforces 1 required reviewer and `main`-only deployment
-  (blocked until T15 is resolved).
+  (already configured; verified through the API).
 - Apply used the plan artifact whose `tree_sha` equals `main`'s tree.
 - A tampered artifact and a >24h old artifact were both rejected in a drill.
 - PROD Key Vault has purge protection on and 90-day soft delete.
@@ -293,26 +293,31 @@ has not been provided, so **no review has been performed and none is claimed**.
 
 ---
 
-## T15 — Restore the PROD approval gate (P0, A, 0.5 day)
+## T15 — Restore the PROD approval gate — **RESOLVED**
 
 **Description.** GitHub rejected the `required reviewers` rule for the `prod`
 environment with HTTP 422 ("billing plan supports the required reviewers
-protection rule") and the deployment-branch-policy endpoint returned 404. Both
-environments exist, but `prod` currently has **no** protection rule, so the
-assignment requirement "Production Apply must require GitHub Environment
-approval" is not met.
+protection rule") and the deployment-branch-policy endpoint returned 404, because
+the repository was private on a free plan.
 
-**Depends on:** a decision from the client: make the repository public, or move
-the account to a plan that supports environment protection rules.
+**Resolution.** The repository was made public; both rules then applied without
+any code change:
 
-**Expected outcome.** `prod` has one required reviewer and `main`-only deployment
-branches; the workflow needs no change (it already declares `environment: prod`).
+```
+$ gh api /repos/<repo>/environments
+dev:  (no protection rules)
+prod: required_reviewers(executor2026-1), branch_policy
+$ gh api /repos/<repo>/environments/prod/deployment-branch-policies
+main (branch)
+```
 
 **Acceptance criteria.**
-- `gh api /repos/<repo>/environments/prod` lists a `required_reviewers` rule.
-- A deployment attempt pauses until the reviewer approves (verified in a drill).
-- `docs/deployment.md` "Current state" table updated to the verified state.
-- Until this is done, PROD is explicitly treated as not production-ready.
+- [x] `gh api /repos/<repo>/environments/prod` lists a `required_reviewers` rule.
+- [ ] A deployment attempt pauses until the reviewer approves (verified in a drill)
+      — needs a real Azure identity, so it belongs to T3.
+- [x] `docs/deployment.md` "Current state" table updated to the verified state.
+
+**Follow-up:** `prevent_self_review` is still `false` (single collaborator) — see T17.
 
 ---
 
@@ -337,6 +342,27 @@ deprecation annotations.
 
 ---
 
+## T17 — Enable `prevent_self_review` on `prod` (P0, A, 0.25 day)
+
+**Description.** The `prod` environment now requires one reviewer, but
+`prevent_self_review` is `false` because the repository has a single collaborator
+— enabling it today would make every PROD deployment impossible to approve. The
+gate guarantees an explicit approval step but not a second pair of eyes.
+
+**Depends on:** the second engineer having write access to the repository.
+
+**Expected outcome.** PROD deployments require approval from a person other than
+the one who dispatched the deploy.
+
+**Acceptance criteria.**
+- A second collaborator exists and is a required reviewer on `prod`.
+- `prevent_self_review` is `true` and verified through the API
+  (`gh api /repos/<repo>/environments/prod`).
+- A drill confirms the dispatcher cannot self-approve.
+- `docs/security.md` §7 risk row removed; `docs/deployment.md` updated.
+
+---
+
 ## Sequencing
 
 ```
@@ -349,7 +375,11 @@ T1 ──► T2 ──► T3 ──┬─► T6 ──► T7
  │                 └─► T13
  └─► T14 (when the PR URL is available, any time)
 
-T2 ──► T4 ──► T5
+T2 ──► T4 ──► T16 (after T3 too)
+
+T17 ──► second engineer has write access (independent of T1–T3)
+
+T15 ──► RESOLVED (repository made public; rules applied and verified)
 ```
 
 Rough effort: P0 ≈ 2 days, P1 ≈ 5.5 days, P2 ≈ 6.5 days. With two engineers in

@@ -257,7 +257,7 @@ actually happened are described.
 | No application CI (build, scan, push image) | Images must be pushed manually | `WORK_PLAN.md` T4 |
 | Plan artifacts contain sensitive values | 7-day retention, private repo only | move to a dedicated artifact store if required |
 | Checkov suppressions for ACR/Premium features | Some controls not enforced | hardening backlog |
-| GitHub Environment protection rules are unavailable on the current plan (private repo, free tier) | PROD apply has no enforced second-person approval | make the repo public or upgrade the plan, then add one required reviewer — no code change needed (`WORK_PLAN.md` T15) |
+| `prevent_self_review` is disabled on `prod` (single collaborator) | The one engineer can approve their own deployment | enable it when the second engineer has write access (`WORK_PLAN.md` T17) |
 
 ## 13. Validation status
 

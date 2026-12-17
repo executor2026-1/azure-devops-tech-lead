@@ -47,6 +47,12 @@ environment that carries the required reviewer.
   `pull_request_target`.
 - Branch protection on `main`: required review, required status checks
   (`Terraform Validate`, `Terraform Plan`), no rebase merge, no direct pushes.
+- **The repository is public**, so fork PRs are possible. Keep GitHub's
+  default *"Require approval for all outside collaborators"* setting under
+  Actions → General, so no fork workflow runs without a maintainer approving it.
+  Fork jobs run with a read-only `GITHUB_TOKEN`, never repository variables, and
+  must not be given `id-token: write`. The plan identity's trust subject
+  (`pull_request`) is read-only at the Azure control plane in any case.
 
 ## 3. Terraform state protection
 
@@ -143,7 +149,8 @@ the hardening backlog (`WORK_PLAN.md`).
 | No private networking for Key Vault / CAE | Traffic stays on Microsoft backbone over TLS 1.2, but is not VNet-isolated | Private CAE + private endpoints on the backlog |
 | `Contributor` on the environment RG includes delete | A compromised PROD pipeline could delete PROD resources | Environment approval, branch protection, backup/DR on the backlog |
 | GitHub Environment approval is not a PR review | Reviewers could approve without reading the plan | The apply job prints the plan summary; the runbook requires the approver to be the second engineer |
-| Environment protection rules unavailable on the current plan | PROD apply has no enforced second-person approval; one person can merge and dispatch | Make the repository public or upgrade the plan, then add the required reviewer (`WORK_PLAN.md` T15). Until then PROD is not production-ready |
+| `prevent_self_review` disabled on `prod` | The single collaborator can approve their own deployment; the approval is deliberate but not a second pair of eyes | Enable it once the second engineer has write access (`WORK_PLAN.md` T17) |
+| Repository is public | Full commit history, author email and `AGENTS.md` are publicly readable; Azure details (no IDs or secrets are committed) are visible | Verified no secrets in any revision; switch back to private and re-apply the environment rules if the client requires confidentiality |
 
 ## 8. What this repository does **not** claim
 
