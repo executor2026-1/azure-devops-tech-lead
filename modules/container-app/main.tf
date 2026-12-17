@@ -41,7 +41,11 @@ resource "azurerm_container_app" "this" {
   container_app_environment_id = azurerm_container_app_environment.this.id
   resource_group_name          = var.resource_group_name
   revision_mode                = "Single"
-  tags                         = var.tags
+  # Azure reports the default Consumption profile in state; when the
+  # environment declares it explicitly, leaving this unset produces a
+  # perpetual plan diff. Pin it to the profile declared above.
+  workload_profile_name = "Consumption"
+  tags                  = var.tags
 
   identity {
     type         = "UserAssigned"
