@@ -75,6 +75,9 @@ of the record; the originals are the conversation history):
 8. *"Yes, update credentials (recommended)"* — explicit approval to apply the
    bootstrap plan that changed the three federated identity credentials to the
    immutable OIDC subject format.
+9. *"Yes, apply and migrate (recommended)"* — explicit approval to create the
+   per-environment state containers, switch state RBAC to container scope, grant
+   the operator access to `tfstate-shared`, and migrate `shared` state into it.
 
 Prompts that will be needed for the remaining work (for example the PR review,
 which requires the real PR URL) are **not** listed here, because they have not
@@ -103,6 +106,7 @@ watch for, not to discredit the tooling.
 | 13 | Plan workflow always set `image_tag` to the PR head SHA, producing a non-existent `tleadacr.azurecr.io/api:<sha>` for the first DEV deploy | Detected while preparing the first real DEV plan because no application image exists in ACR yet | Added optional `DEV_CONTAINER_IMAGE`/`PROD_CONTAINER_IMAGE` repository variables passed as `TF_VAR_container_image`; unset keeps the old ACR behaviour |
 | 14 | Bootstrap federated credentials used the legacy OIDC subject `repo:<org>/<repo>:...`, but the recreated repository (after 2026-07-15) emits immutable subjects with owner/repo IDs | First real CI plan run failed at `azure/login` with `AADSTS700213` showing the subject `repo:owner@id/repo@id:...` | Added `github_owner_id`/`github_repository_id` and immutable subject formatting; updated the 3 credentials in Azure |
 | 15 | `azurerm_storage_blob` with `source_content = ""` planned to replace `shared.tfstate` after the shared root wrote its state, risking destruction of live state | Detected by inspecting the bootstrap plan before apply (`replace_paths: content_md5`), never applied | Added `lifecycle` `ignore_changes = [content_md5, content_type, size]` and `prevent_destroy = true` on state blobs; re-planned to 3 credential updates only |
+| 16 | Assumed blob-scoped `Storage Blob Data Contributor` would let the azurerm backend operate on a single state blob | First real CI plan run authenticated via OIDC and then failed in `terraform init` with `403 AuthorizationPermissionMismatch` on `listing blobs`: the backend lists the container during init | Replaced blob-scoped RBAC with one dedicated state container per root (`tfstate-dev`, `tfstate-prod`, `tfstate-shared`; `tfstate` for bootstrap), container-scoped roles, removed the obsolete blob resources from bootstrap state without deleting data, migrated `shared` state with `terraform init -migrate-state`, and re-verified `No changes` |
 
 What was **not** mismanaged: no validation result was fabricated. The commands
 in `README.md` §13 were actually executed; the first real deployment (bootstrap,

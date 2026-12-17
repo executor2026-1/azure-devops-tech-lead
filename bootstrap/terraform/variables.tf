@@ -51,7 +51,7 @@ variable "state_storage_account_name" {
 }
 
 variable "state_container_name" {
-  description = "Blob container that holds Terraform state files."
+  description = "State container prefix. The bootstrap root uses this value as its own container; environment roots use <prefix>-dev, <prefix>-prod and <prefix>-shared."
   type        = string
   default     = "tfstate"
 }
@@ -78,11 +78,6 @@ variable "state_soft_delete_days" {
   }
 }
 
-variable "state_keys" {
-  description = "State blobs to pre-create. Each one gets its own scoped RBAC assignments."
-  type        = list(string)
-  default     = ["dev.tfstate", "prod.tfstate", "shared.tfstate"]
-}
 
 variable "github_organization" {
   description = "GitHub organisation or user that owns the repository."

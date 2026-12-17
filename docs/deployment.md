@@ -28,7 +28,7 @@ path.
 | `AZURE_CLIENT_ID_PROD` | PROD app registration client ID | `bootstrap` output `client_id_prod` |
 | `TF_STATE_RG` | State resource group | `bootstrap` output |
 | `TF_STATE_SA` | State storage account | `bootstrap` output |
-| `TF_STATE_CONTAINER` | `tfstate` | `bootstrap` output |
+| `TF_STATE_CONTAINER` | `tfstate` (prefix; env roots use `tfstate-dev`, `tfstate-prod`, `tfstate-shared`) | `bootstrap` output `state_container_prefix` |
 | `TF_DEV_RESOURCE_GROUP` | `tlead-dev-rg` | `bootstrap` output |
 | `TF_PROD_RESOURCE_GROUP` | `tlead-prod-rg` | `bootstrap` output |
 | `TF_SHARED_RESOURCE_GROUP` | `tlead-shared-rg` | `bootstrap` output |
@@ -194,7 +194,7 @@ any workflow.
 | `git tree mismatch` | `main` moved after the PR plan (e.g. a concurrent merge changed the same files) | Re-run the plan on the current `main` via a follow-up PR |
 | `AADSTS70021: No matching federated identity record` | Wrong environment declared, or the repository was renamed | Check the job's `environment:` and re-apply `bootstrap` |
 | `AADSTS700213: No matching federated identity record ... subject repo:<org>@<owner_id>/<repo>@<repo_id>:...` | Repository created after 2026-07-15 uses immutable subject claims, but bootstrap has name-based subjects | Set `github_owner_id` / `github_repository_id` in bootstrap and re-apply; `gh api repos/<org>/<repo> --jq '{owner_id: .owner.id, repo_id: .id}'` |
-| `Error building account: ... 403` on `terraform init` | Missing blob permission for the identity | Compare with the RBAC table in `bootstrap/README.md` |
+| `Error building account: ... 403` on `terraform init` | Missing state container permission for the identity | Compare with the RBAC table in `bootstrap/README.md` |
 | `BlobAlreadyExists` / lease error | Concurrent run or aborted run holding the lease | `terraform force-unlock <lock-id>` after confirming no run is active |
 | `terraform validate` fails only in CI | `.terraform.lock.hcl` out of date (`-lockfile=readonly`) | Run `terraform init -upgrade` locally for that root and commit the lock file |
 

@@ -18,9 +18,17 @@ output "state_storage_account_name" {
   value       = azurerm_storage_account.state.name
 }
 
-output "state_container_name" {
-  description = "Blob container holding Terraform state (GitHub variable TF_STATE_CONTAINER)."
-  value       = azurerm_storage_container.state.name
+output "state_container_prefix" {
+  description = "Prefix for per-environment state containers (GitHub variable TF_STATE_CONTAINER). Environment roots use <prefix>-dev, <prefix>-prod and <prefix>-shared."
+  value       = var.state_container_name
+}
+
+output "state_containers" {
+  description = "State container per root. Bootstrap state stays in <prefix>."
+  value = merge(
+    { bootstrap = azurerm_storage_container.state.name },
+    { for env, container in azurerm_storage_container.env : env => container.name }
+  )
 }
 
 output "environment_resource_group_names" {

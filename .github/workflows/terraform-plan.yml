@@ -140,7 +140,7 @@ jobs:
           terraform init -input=false -no-color -lockfile=readonly \
             -backend-config="resource_group_name=${TF_STATE_RG}" \
             -backend-config="storage_account_name=${TF_STATE_SA}" \
-            -backend-config="container_name=${TF_STATE_CONTAINER}" \
+            -backend-config="container_name=${TF_STATE_CONTAINER}-${ENV_NAME}" \
             -backend-config="key=${BACKEND_KEY}" \
             -backend-config="use_azuread_auth=true"
 

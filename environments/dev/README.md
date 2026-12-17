@@ -20,7 +20,7 @@ PROD; differences come only from variables (`terraform.tfvars`).
 
 ## State
 
-- Backend: Azure Storage, `dev.tfstate`
+- Backend: Azure Storage container `tfstate-dev`, key `dev.tfstate`
 - Locking: Azure Blob lease (native to the azurerm backend)
 - Auth to state: Entra ID (`use_azuread_auth = true`), storage account keys are disabled
 

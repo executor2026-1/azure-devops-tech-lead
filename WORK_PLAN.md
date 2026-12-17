@@ -17,8 +17,8 @@ Everything below exists in this repository and passes local static validation.
 | --- | --- |
 | Terraform | 5 modules, 4 root configurations, 4 states, pinned versions + lock files |
 | DEV / PROD | full environment configuration, shared modules, variable-driven differences |
-| State | Azure Storage backend (partial config), blob-lease locking, per-blob RBAC, versioning + soft delete |
-| OIDC | 3 federated identities (plan / dev / prod), RG-scoped and blob-scoped RBAC, no secrets |
+| State | Azure Storage backend (partial config), blob-lease locking, per-environment container RBAC, versioning + soft delete |
+| OIDC | 3 federated identities (plan / dev / prod), RG- and state-container-scoped RBAC, no secrets |
 | CI/CD | validate, plan (PR + artifact + summary), apply-dev (on merge), apply-prod (approval + exact plan) |
 | Plan integrity | tree-bound artifacts, checksum/env/backend/version/TTL gates, no-plan-in-apply guard |
 | Security | Checkov blocking, pinned Actions, minimal `permissions`, documented suppressions and risks |

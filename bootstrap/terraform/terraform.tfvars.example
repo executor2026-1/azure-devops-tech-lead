@@ -17,7 +17,6 @@ state_storage_account_name = "tleadtfstate<suffix>"
 state_container_name       = "tfstate"
 state_replication_type     = "GRS"
 state_soft_delete_days     = 30
-state_keys                 = ["dev.tfstate", "prod.tfstate", "shared.tfstate"]
 
 github_organization = "<github-org>"
 github_repository   = "azure-devops-tech-lead"

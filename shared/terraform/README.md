@@ -1,6 +1,6 @@
 # Shared (cross-environment) infrastructure
 
-Root configuration and state (`shared.tfstate`) for resources that DEV and PROD
+Root configuration and state (`tfstate-shared` / `shared.tfstate`) for resources that DEV and PROD
 must not own independently.
 
 | Resource | Why here |

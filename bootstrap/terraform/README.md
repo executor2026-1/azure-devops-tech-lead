@@ -6,25 +6,25 @@ they can run:
 | Resource | Why it lives here |
 | --- | --- |
 | Resource groups `tlead-dev-rg`, `tlead-prod-rg`, `tlead-shared-rg` | A resource group is the authorization boundary of the OIDC identities. An identity cannot create the scope it is authorized on (`docs/architecture.md`, ADR-004) |
-| Storage account + `tfstate` container + pre-created state blobs | Remote state with blob-lease locking; blobs are pre-created so blob-scoped RBAC can be assigned before the first CI run |
+| Storage account + `tfstate` bootstrap container + `tfstate-dev`, `tfstate-prod`, `tfstate-shared` | Remote state with blob-lease locking; one private container per root so container-scoped RBAC can isolate DEV and PROD |
 | 3 Entra ID app registrations + service principals | One identity per trust relationship: plan (PR), dev (environment `dev`), prod (environment `prod`) |
 | 3 federated identity credentials | GitHub OIDC trust, restricted by `sub` claim; no client secrets |
-| Role assignments | RG-scoped and blob-scoped permissions only (see below) |
+| Role assignments | RG-scoped and state-container-scoped permissions only (see below) |
 
 ## Permissions granted
 
 | Identity | Scope | Role | Reason |
 | --- | --- | --- | --- |
 | `gh-<repo>-plan` | `tlead-dev-rg`, `tlead-prod-rg`, `tlead-shared-rg` | Reader | Plan needs to read remote resources (data sources) |
-| `gh-<repo>-plan` | each state blob | Storage Blob Data Contributor | Plan acquires the state lease |
+| `gh-<repo>-plan` | `tfstate-dev`, `tfstate-prod`, `tfstate-shared` | Storage Blob Data Contributor | Plan lists workspace blobs and acquires the state lease |
 | `gh-<repo>-dev` | `tlead-dev-rg` | Contributor | Manages DEV resources |
 | `gh-<repo>-dev` | `tlead-dev-rg` | Role Based Access Control Administrator | Creates the `Key Vault Secrets User` assignment on the DEV vault |
 | `gh-<repo>-dev` | `tlead-shared-rg` | Reader | Reads the shared registry via data source |
-| `gh-<repo>-dev` | `dev.tfstate` | Storage Blob Data Contributor | **Only** the DEV state blob |
+| `gh-<repo>-dev` | `tfstate-dev` | Storage Blob Data Contributor | **Only** the DEV state container |
 | `gh-<repo>-prod` | `tlead-prod-rg` | Contributor | Manages PROD resources |
 | `gh-<repo>-prod` | `tlead-prod-rg` | Role Based Access Control Administrator | Creates the `Key Vault Secrets User` assignment on the PROD vault |
 | `gh-<repo>-prod` | `tlead-shared-rg` | Reader | Reads the shared registry via data source |
-| `gh-<repo>-prod` | `prod.tfstate` | Storage Blob Data Contributor | **Only** the PROD state blob |
+| `gh-<repo>-prod` | `tfstate-prod` | Storage Blob Data Contributor | **Only** the PROD state container |
 
 No subscription-scope role assignment is created. The bootstrap operator needs
 subscription-level rights (`Owner` or `User Access Administrator` +
@@ -94,22 +94,20 @@ cp terraform.tfvars.example terraform.tfvars   # set state_storage_account_name,
    | `client_id_prod` | `AZURE_CLIENT_ID_PROD` |
    | `state_resource_group_name` | `TF_STATE_RG` |
    | `state_storage_account_name` | `TF_STATE_SA` |
-   | `state_container_name` | `TF_STATE_CONTAINER` |
+   | `state_container_prefix` | `TF_STATE_CONTAINER` (prefix; env containers are `<prefix>-<env>`) |
    | `environment_resource_group_names` | `TF_DEV_RESOURCE_GROUP`, `TF_PROD_RESOURCE_GROUP`, `TF_SHARED_RESOURCE_GROUP` |
 
 ## Notes
 
 - Storage keys are disabled (`shared_access_key_enabled = false`); all access is
   Entra ID. The backend therefore uses `use_azuread_auth = true`.
-- State blobs (`dev.tfstate`, `prod.tfstate`, `shared.tfstate`) are created
-  **empty on purpose**. The azurerm backend treats an empty blob as "no state
-  yet" and initialises it on first use, while the blob has to exist so that
-  blob-scoped role assignments can be created before the first CI run. Never put
-  placeholder bytes in them: a non-empty invalid state file would break
-  `terraform init`. After creation, blob content is owned by each root's
-  backend: bootstrap ignores `content_md5`/`content_type`/`size` and sets
-  `prevent_destroy` so a later bootstrap plan never replaces a live state blob.
-- Blob versioning and soft delete are enabled; the container is private.
+- State lives in one private container per root: `tfstate` for the bootstrap
+  root itself, `tfstate-dev`, `tfstate-prod` and `tfstate-shared` for the other
+  roots. Terraform's azurerm backend lists blobs in the container during
+  `terraform init`, so RBAC is granted at container scope. State blobs are
+  created by each root's backend on first use. Never place invalid bytes in a
+  state blob: they would break `terraform init`.
+- Blob versioning and soft delete are enabled; all state containers are private.
 - Public network access stays enabled because GitHub-hosted runners have dynamic
   IPs. See `docs/security.md` for the accepted risk and the private-endpoint
   path.

@@ -33,8 +33,8 @@ human reviewed.
 │   ├── key-vault/                     # Key Vault (RBAC model)
 │   └── monitoring/                    # Log Analytics (+ optional App Insights)
 ├── environments/
-│   ├── dev/                           # root configuration, dev.tfstate
-│   └── prod/                          # root configuration, prod.tfstate
+│   ├── dev/                           # root configuration, tfstate-dev/dev.tfstate
+│   └── prod/                          # root configuration, tfstate-prod/prod.tfstate
 ├── scripts/
 │   ├── plan-summary.py                # secret-free plan summary for PR comments
 │   ├── resolve-plan.sh                # finds the reviewed plan for a git tree
@@ -66,10 +66,10 @@ bootstrap ──► shared ──► environments/dev
 
 | Layer | State | Contents | Applied by |
 | --- | --- | --- | --- |
-| `bootstrap` | `bootstrap.tfstate` | state storage + container + blobs, 3 resource groups, 3 OIDC identities and their RBAC | human, once |
-| `shared` | `shared.tfstate` | ACR, per-environment runtime identities, `AcrPull` grants | human operator |
-| `environments/dev` | `dev.tfstate` | CAE, Container App, Key Vault, Log Analytics, identity role assignments | CI on merge |
-| `environments/prod` | `prod.tfstate` | same, stricter | CI after approval |
+| `bootstrap` | `tfstate/bootstrap.tfstate` | state storage + per-environment containers, 3 resource groups, 3 OIDC identities and their RBAC | human, once |
+| `shared` | `tfstate-shared/shared.tfstate` | ACR, per-environment runtime identities, `AcrPull` grants | human operator |
+| `environments/dev` | `tfstate-dev/dev.tfstate` | CAE, Container App, Key Vault, Log Analytics, identity role assignments | CI on merge |
+| `environments/prod` | `tfstate-prod/prod.tfstate` | same, stricter | CI after approval |
 
 Each environment has its own resource group, Key Vault, Log Analytics workspace
 and managed identity. Only the registry is shared.
@@ -127,7 +127,7 @@ Planning requires Azure credentials and a real backend:
 
 ```bash
 cd environments/dev
-cp backend.tfbackend.example backend.tfbackend   # edit: storage account, key=dev.tfstate
+cp backend.tfbackend.example backend.tfbackend   # edit: storage account, container=tfstate-dev, key=dev.tfstate
 cp terraform.tfvars.example terraform.tfvars     # edit
 terraform init -backend-config=backend.tfbackend
 terraform plan -out=tfplan
@@ -142,7 +142,7 @@ PROD plans must come from a workflow run so they are bound to a tree SHA.
 | --- | --- | --- |
 | Identity | `gh-<repo>-dev`, `environment:dev` | `gh-<repo>-prod`, `environment:prod` |
 | RBAC scope | `tlead-dev-rg` | `tlead-prod-rg` |
-| State blob | `dev.tfstate` | `prod.tfstate` |
+| State container / key | `tfstate-dev` / `dev.tfstate` | `tfstate-prod` / `prod.tfstate` |
 | `min_replicas` / `max_replicas` | 0 / 3 | 1 / 5 |
 | Key Vault purge protection | on | on |
 | Key Vault soft delete | 7 days | 90 days |
@@ -195,7 +195,7 @@ GitHub Actions job ──(id-token: write)──► github.com OIDC ──► En
 
 | Identity | `sub` claim | Control-plane access |
 | --- | --- | --- |
-| plan | `repo:<owner>@<owner_id>/<repo>@<repo_id>:pull_request` | `Reader` on 3 RGs |
+| plan | `repo:<owner>@<owner_id>/<repo>@<repo_id>:pull_request` | `Reader` on 3 RGs; `Storage Blob Data Contributor` on state containers |
 | dev | `repo:<owner>@<owner_id>/<repo>@<repo_id>:environment:dev` | `Contributor` + RBAC admin on `tlead-dev-rg` |
 | prod | `repo:<owner>@<owner_id>/<repo>@<repo_id>:environment:prod` | `Contributor` + RBAC admin on `tlead-prod-rg` |
 
@@ -212,11 +212,11 @@ the required reviewer.
 Detailed in [`docs/security.md`](docs/security.md). Summary:
 
 - OIDC only; zero long-lived credentials in the repository or in Azure.
-- State: Entra-only access, no shared key, private container, blob-scoped RBAC,
-  versioning + soft delete, blob lease locking.
+- State: Entra-only access, no shared key, private container per environment,
+  container-scoped RBAC, versioning + soft delete, blob lease locking.
 - Secrets: Key Vault references, never values in Terraform.
-- Least privilege: RG-scoped RBAC, per-blob state permissions, no
-  subscription-scope assignment for pipelines.
+- Least privilege: RG-scoped RBAC, per-environment state container permissions,
+  no subscription-scope assignment for pipelines.
 - Supply chain: pinned Terraform and provider versions, committed lock files,
   Actions pinned by commit SHA, minimal workflow `permissions`.
 - Static analysis: Checkov blocking; 17 checks pass, 19 documented suppressions

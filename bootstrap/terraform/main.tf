@@ -54,7 +54,14 @@ locals {
     }
   }
 
-  state_blobs = toset(var.state_keys)
+  # Each environment gets its own container. Terraform's azurerm backend lists
+  # blobs in the container during init, so RBAC has to be granted at container
+  # scope; a per-environment container keeps DEV and PROD state isolated.
+  state_containers = {
+    dev    = "${var.state_container_name}-dev"
+    prod   = "${var.state_container_name}-prod"
+    shared = "${var.state_container_name}-shared"
+  }
 
   # Control-plane permissions. Scoped to resource groups, never to the
   # subscription.
@@ -70,14 +77,15 @@ locals {
     prod_shared_reader = { identity = "prod", rg = "shared", role = "Reader" }
   }
 
-  # Data-plane permissions on state. Blob-level scoping means the DEV identity
-  # cannot read or write prod.tfstate at all.
+  # Data-plane permissions on state. Container-level scoping is required by the
+  # azurerm backend (it lists blobs during init). Separate containers mean the
+  # DEV identity has no role on the PROD state container at all.
   state_role_assignments = {
-    plan_dev    = { identity = "plan", blob = "dev.tfstate" }
-    plan_prod   = { identity = "plan", blob = "prod.tfstate" }
-    plan_shared = { identity = "plan", blob = "shared.tfstate" }
-    dev_dev     = { identity = "dev", blob = "dev.tfstate" }
-    prod_prod   = { identity = "prod", blob = "prod.tfstate" }
+    plan_dev    = { identity = "plan", env = "dev" }
+    plan_prod   = { identity = "plan", env = "prod" }
+    plan_shared = { identity = "plan", env = "shared" }
+    dev_dev     = { identity = "dev", env = "dev" }
+    prod_prod   = { identity = "prod", env = "prod" }
   }
 }
 
@@ -125,6 +133,8 @@ resource "azurerm_storage_account" "state" {
   tags = local.tags
 }
 
+# Bootstrap's own state lives in this container. Environment state uses
+# dedicated containers below.
 resource "azurerm_storage_container" "state" {
   #checkov:skip=CKV2_AZURE_21:Storage Insights blob logging is not enabled for the Terraform state account; access is auditable via the Activity Log, and blob versioning plus soft delete provide recovery. Tracked in WORK_PLAN.md.
   name                  = var.state_container_name
@@ -132,24 +142,16 @@ resource "azurerm_storage_container" "state" {
   container_access_type = "private"
 }
 
-# State blobs are pre-created so that blob-level RBAC assignments (and the
-# "DEV cannot touch prod.tfstate" guarantee) exist before the first CI run.
-resource "azurerm_storage_blob" "state" {
-  for_each = local.state_blobs
+# Dedicated state container per environment. The azurerm backend lists blobs in
+# the container during init, so a container-scoped role is the least privilege
+# that works; separate containers preserve DEV/PROD state isolation.
+resource "azurerm_storage_container" "env" {
+  #checkov:skip=CKV2_AZURE_21:Storage Insights blob logging is not enabled for the Terraform state account; access is auditable via the Activity Log, and blob versioning plus soft delete provide recovery. Tracked in WORK_PLAN.md.
+  for_each = local.state_containers
 
-  name                 = each.value
-  storage_container_id = azurerm_storage_container.state.id
-  type                 = "Block"
-  source_content       = ""
-
-  # Bootstrap only ensures the blob exists so blob-scoped RBAC can be assigned.
-  # Its content is owned by the Terraform backend of the corresponding root:
-  # managing it here would replace the blob (and destroy live state) on every
-  # plan once a root has written its state file.
-  lifecycle {
-    ignore_changes  = [content_md5, content_type, size]
-    prevent_destroy = true
-  }
+  name                  = each.value
+  storage_account_id    = azurerm_storage_account.state.id
+  container_access_type = "private"
 }
 
 resource "azuread_application" "github" {
@@ -193,9 +195,7 @@ resource "azurerm_role_assignment" "rg" {
 resource "azurerm_role_assignment" "state" {
   for_each = local.state_role_assignments
 
-  # NOTE: azurerm_storage_blob.*.id is a data-plane URL, not an ARM resource ID,
-  # so the blob scope has to be composed from the ARM resource IDs.
-  scope                = "${azurerm_storage_account.state.id}/blobServices/default/containers/${azurerm_storage_container.state.name}/blobs/${each.value.blob}"
+  scope                = azurerm_storage_container.env[each.value.env].id
   role_definition_name = "Storage Blob Data Contributor"
   principal_id         = azuread_service_principal.github[each.value.identity].object_id
   principal_type       = "ServicePrincipal"

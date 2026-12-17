@@ -6,11 +6,11 @@
    OIDC → Workload Identity Federation. There is no client secret, no service
    principal password, no storage account key, no PAT in the repository.
 2. **Least privilege by scope.** Every non-human permission is scoped to a
-   resource group or a single state blob. No subscription-scope assignment is
-   created for any pipeline.
+   resource group or a single state container. No subscription-scope assignment
+   is created for any pipeline.
 3. **Isolation by default.** DEV and PROD have separate identities, separate
    Key Vaults, separate Log Analytics workspaces, separate resource groups and
-   separate state blobs. The DEV identity has no permission that reaches PROD.
+   separate state containers. The DEV identity has no permission that reaches PROD.
 4. **Production is a deliberate act.** Merge review and environment approval are
    separate gates; both are mandatory.
 5. **Anyone can audit it.** Permissions live in `bootstrap/terraform`, trust
@@ -21,12 +21,17 @@
 
 | Actor | How it authenticates | Scope |
 | --- | --- | --- |
-| `gh-<repo>-plan` | GitHub OIDC, `sub = repo:<org>@<owner_id>/<repo>@<repo_id>:pull_request` | `Reader` on 3 RGs; blob contributor on 3 state blobs |
-| `gh-<repo>-dev` | GitHub OIDC, `sub = repo:<org>@<owner_id>/<repo>@<repo_id>:environment:dev` | `Contributor` + RBAC admin on `tlead-dev-rg`; `Reader` on shared RG; blob contributor on `dev.tfstate` |
-| `gh-<repo>-prod` | GitHub OIDC, `sub = repo:<org>@<owner_id>/<repo>@<repo_id>:environment:prod` | `Contributor` + RBAC admin on `tlead-prod-rg`; `Reader` on shared RG; blob contributor on `prod.tfstate` |
+| `gh-<repo>-plan` | GitHub OIDC, `sub = repo:<org>@<owner_id>/<repo>@<repo_id>:pull_request` | `Reader` on 3 RGs; `Storage Blob Data Contributor` on `tfstate-dev`, `tfstate-prod`, `tfstate-shared` |
+| `gh-<repo>-dev` | GitHub OIDC, `sub = repo:<org>@<owner_id>/<repo>@<repo_id>:environment:dev` | `Contributor` + RBAC admin on `tlead-dev-rg`; `Reader` on shared RG; `Storage Blob Data Contributor` on `tfstate-dev` |
+| `gh-<repo>-prod` | GitHub OIDC, `sub = repo:<org>@<owner_id>/<repo>@<repo_id>:environment:prod` | `Contributor` + RBAC admin on `tlead-prod-rg`; `Reader` on shared RG; `Storage Blob Data Contributor` on `tfstate-prod` |
 | Container App runtime | User-assigned managed identity (`tlead-dev-id`, `tlead-prod-id`) | `AcrPull` on the registry; `Key Vault Secrets User` on its own vault |
-| Terraform backend | Same OIDC identity as the job | `Storage Blob Data Contributor` on its own state blob |
+| Terraform backend | Same OIDC identity as the job | `Storage Blob Data Contributor` on its own state container |
 | Bootstrap operator | Human `az login` | Subscription-level, one-time |
+
+The `azurerm` backend lists blobs in the container during `terraform init`, so a
+role scoped to a single blob returns `403 AuthorizationPermissionMismatch`.
+One private state container per root is the smallest scope that works and keeps
+DEV and PROD isolated: the DEV identity has no role on `tfstate-prod`.
 
 GitHub repositories created after 2026-07-15 include the immutable owner and
 repository IDs in the `sub` claim. `bootstrap` builds that format when
@@ -70,9 +75,9 @@ environment that carries the required reviewer.
 | No shared key | `shared_access_key_enabled = false`; backend uses `use_azuread_auth` |
 | Private container | `container_access_type = "private"`, `allow_nested_items_to_be_public = false` |
 | Recovery | Blob versioning + container/blob soft delete (30 days) |
-| Separation | `dev.tfstate`, `prod.tfstate`, `shared.tfstate`, each with its own RBAC |
+| Separation | `tfstate-dev`, `tfstate-prod`, `tfstate-shared` containers (+ `tfstate` for bootstrap), each with its own RBAC |
 | Encryption | TLS 1.2 minimum, Microsoft-managed keys at rest |
-| Access audit | Azure Activity Log; blob-level RBAC assignments |
+| Access audit | Azure Activity Log; container-level RBAC assignments |
 
 The accept-risk item is the public network endpoint of the state account: GitHub
 hosted runners have dynamic IPs, so an IP allow-list would break CI. The data
@@ -150,8 +155,8 @@ the hardening backlog (`WORK_PLAN.md`).
 
 | Risk | Impact | Mitigation / next step |
 | --- | --- | --- |
-| State storage has a public endpoint | Data-plane access limited to Entra identities with blob-scoped RBAC; no keys | Private endpoint + self-hosted runner (`WORK_PLAN.md`) |
-| Plan identity can obtain a token for any PR | Read-only in Azure; could corrupt state blobs | Blob versioning, branch protection, CODEOWNERS on workflows, PR review |
+| State storage has a public endpoint | Data-plane access limited to Entra identities with container-scoped RBAC; no keys | Private endpoint + self-hosted runner (`WORK_PLAN.md`) |
+| Plan identity can obtain a token for any PR | Read-only in Azure; could corrupt state containers | Blob versioning, branch protection, CODEOWNERS on workflows, PR review |
 | ACR Basic SKU has no image scanning/signing | A compromised image could reach PROD | Defender for Containers, Content Trust on the backlog |
 | No private networking for Key Vault / CAE | Traffic stays on Microsoft backbone over TLS 1.2, but is not VNet-isolated | Private CAE + private endpoints on the backlog |
 | `Contributor` on the environment RG includes delete | A compromised PROD pipeline could delete PROD resources | Environment approval, branch protection, backup/DR on the backlog |
