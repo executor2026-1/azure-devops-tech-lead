@@ -47,3 +47,12 @@ terraform validate
 
 Deployed by `.github/workflows/terraform-apply-dev.yml` on merge to `main`,
 using the plan reviewed in the pull request. See `docs/deployment.md`.
+
+## Container image
+
+The plan workflow sets `image_tag` to the pull request head SHA, so by default
+the image is `<acr>/api:<head sha>`. When the application image does not exist
+yet in the shared registry, set the repository variable
+`DEV_CONTAINER_IMAGE` to a full public placeholder reference (no registry
+credentials are configured for images outside the shared ACR). Remove the
+override once CI publishes a real image to `tleadacr.azurecr.io`.

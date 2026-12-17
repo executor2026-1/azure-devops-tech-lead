@@ -35,6 +35,11 @@ path.
 | `TF_PREFIX` | `tlead` (optional, default in workflow) | team convention |
 | `AZURE_LOCATION` | `swedencentral` (optional, fallback in workflows) | eligible region: West Europe is closed to new subscriptions (`aka.ms/locationineligible`) |
 | `TF_ACR_NAME` | `tleadacr` (optional) | `shared` output |
+| `DEV_CONTAINER_IMAGE` | full image ref (optional) | placeholder override until the API image exists in ACR; empty = `<acr>/api:<head sha>` |
+| `PROD_CONTAINER_IMAGE` | full image ref (optional) | same for PROD; leave empty to use `<acr>/api:<head sha>` |
+
+Current placeholder: `DEV_CONTAINER_IMAGE=mcr.microsoft.com/azuredocs/containerapps-helloworld:latest`.
+Remove it once CI publishes a real image to `tleadacr.azurecr.io`.
 
 None of these are secrets. There are **no repository secrets** in this design —
 that is the point of OIDC.
