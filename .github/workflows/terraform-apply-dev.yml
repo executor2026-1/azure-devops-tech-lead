@@ -39,7 +39,7 @@ env:
   BACKEND_KEY: dev.tfstate
   RESOURCE_GROUP: ${{ vars.TF_DEV_RESOURCE_GROUP }}
   PREFIX: ${{ vars.TF_PREFIX || 'tlead' }}
-  AZURE_LOCATION: ${{ vars.AZURE_LOCATION || 'westeurope' }}
+  AZURE_LOCATION: ${{ vars.AZURE_LOCATION || 'swedencentral' }}
   ACR_NAME: ${{ vars.TF_ACR_NAME || 'tleadacr' }}
   ACR_RESOURCE_GROUP: ${{ vars.TF_SHARED_RESOURCE_GROUP }}
   GH_TOKEN: ${{ github.token }}

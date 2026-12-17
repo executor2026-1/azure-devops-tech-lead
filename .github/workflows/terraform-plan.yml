@@ -63,7 +63,7 @@ jobs:
       BACKEND_KEY: ${{ matrix.backend_key }}
       RESOURCE_GROUP: ${{ matrix.resource_group }}
       PREFIX: ${{ vars.TF_PREFIX || 'tlead' }}
-      AZURE_LOCATION: ${{ vars.AZURE_LOCATION || 'westeurope' }}
+      AZURE_LOCATION: ${{ vars.AZURE_LOCATION || 'swedencentral' }}
       ACR_NAME: ${{ vars.TF_ACR_NAME || 'tleadacr' }}
       ACR_RESOURCE_GROUP: ${{ vars.TF_SHARED_RESOURCE_GROUP }}
       DEV_RESOURCE_GROUP: ${{ vars.TF_DEV_RESOURCE_GROUP }}

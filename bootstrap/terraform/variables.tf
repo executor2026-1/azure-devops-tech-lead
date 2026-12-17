@@ -17,9 +17,15 @@ variable "prefix" {
 }
 
 variable "location" {
-  description = "Azure region for platform resources."
+  description = "Azure region for resource groups."
   type        = string
   default     = "westeurope"
+}
+
+variable "state_location" {
+  description = "Azure region for the Terraform state storage account. Defaults to var.location. Set it separately when the resource group region is unavailable to new subscriptions (West Europe is; see https://aka.ms/locationineligible)."
+  type        = string
+  default     = null
 }
 
 variable "owner" {

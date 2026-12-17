@@ -2,7 +2,7 @@
 subscription_id = null # or set ARM_SUBSCRIPTION_ID
 
 prefix   = "tlead"
-location = "westeurope"
+location = "swedencentral"
 owner    = "devops"
 
 shared_resource_group_name = "tlead-shared-rg"

@@ -13,7 +13,7 @@ variable "prefix" {
 variable "location" {
   description = "Azure region for shared resources."
   type        = string
-  default     = "westeurope"
+  default     = "swedencentral"
 }
 
 variable "owner" {

@@ -23,7 +23,7 @@ variable "environment" {
 variable "location" {
   description = "Azure region for all environment resources."
   type        = string
-  default     = "westeurope"
+  default     = "swedencentral"
 }
 
 variable "owner" {

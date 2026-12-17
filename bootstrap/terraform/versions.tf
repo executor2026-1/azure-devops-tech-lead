@@ -13,7 +13,7 @@ terraform {
   }
 
   # Bootstrap deliberately starts with LOCAL state: it creates the storage
-  # account that will hold every other state file. After the first apply, add
-  # the backend block from backend.tf.example and run:
-  #   terraform init -migrate-state
+  # account that will hold every other state file. The partial backend block is
+  # in backend.tf; after the first apply create backend.tfbackend from
+  # backend.tfbackend.example and run: terraform init -migrate-state
 }

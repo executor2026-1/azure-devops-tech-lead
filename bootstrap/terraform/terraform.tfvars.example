@@ -4,7 +4,12 @@ subscription_id = null # or set ARM_SUBSCRIPTION_ID
 tenant_id       = null # or set AZURE_TENANT_ID
 
 prefix   = "tlead"
-location = "westeurope"
+# West Europe is closed to new subscriptions (https://aka.ms/locationineligible).
+location = "swedencentral"
+
+# Optional: state account region if it must differ from the resource group
+# region (e.g. RGs were created before the region restriction applied).
+# state_location = "swedencentral"
 
 # Globally unique - add a short suffix (e.g. your initials).
 state_resource_group_name  = "tlead-tfstate-rg"

@@ -11,6 +11,11 @@ locals {
     var.tags
   )
 
+  # The state storage account may need a different region than the resource
+  # groups: West Europe is closed to new subscriptions (aka.ms/locationineligible)
+  # and that restriction applies to resource creation, not to resource groups.
+  state_location = coalesce(var.state_location, var.location)
+
   # Resource groups are created here, not in the environment roots, because a
   # resource group is the authorization boundary of the OIDC identities: the
   # identity cannot create the scope it is later authorized on. See ADR-004.
@@ -86,7 +91,7 @@ resource "azurerm_storage_account" "state" {
   #checkov:skip=CKV2_AZURE_1:Customer-managed keys for state encryption are out of scope; Microsoft-managed keys with TLS 1.2 are used.
   name                            = var.state_storage_account_name
   resource_group_name             = azurerm_resource_group.state.name
-  location                        = var.location
+  location                        = local.state_location
   account_tier                    = "Standard"
   account_replication_type        = var.state_replication_type
   min_tls_version                 = "TLS1_2"
@@ -112,7 +117,7 @@ resource "azurerm_storage_account" "state" {
 resource "azurerm_storage_container" "state" {
   #checkov:skip=CKV2_AZURE_21:Storage Insights blob logging is not enabled for the Terraform state account; access is auditable via the Activity Log, and blob versioning plus soft delete provide recovery. Tracked in WORK_PLAN.md.
   name                  = var.state_container_name
-  storage_account_name  = azurerm_storage_account.state.name
+  storage_account_id    = azurerm_storage_account.state.id
   container_access_type = "private"
 }
 
@@ -121,11 +126,10 @@ resource "azurerm_storage_container" "state" {
 resource "azurerm_storage_blob" "state" {
   for_each = local.state_blobs
 
-  name                   = each.value
-  storage_account_name   = azurerm_storage_account.state.name
-  storage_container_name = azurerm_storage_container.state.name
-  type                   = "Block"
-  source_content         = ""
+  name                 = each.value
+  storage_container_id = azurerm_storage_container.state.id
+  type                 = "Block"
+  source_content       = ""
 }
 
 resource "azuread_application" "github" {
@@ -169,7 +173,9 @@ resource "azurerm_role_assignment" "rg" {
 resource "azurerm_role_assignment" "state" {
   for_each = local.state_role_assignments
 
-  scope                = azurerm_storage_blob.state[each.value.blob].id
+  # NOTE: azurerm_storage_blob.*.id is a data-plane URL, not an ARM resource ID,
+  # so the blob scope has to be composed from the ARM resource IDs.
+  scope                = "${azurerm_storage_account.state.id}/blobServices/default/containers/${azurerm_storage_container.state.name}/blobs/${each.value.blob}"
   role_definition_name = "Storage Blob Data Contributor"
   principal_id         = azuread_service_principal.github[each.value.identity].object_id
   principal_type       = "ServicePrincipal"

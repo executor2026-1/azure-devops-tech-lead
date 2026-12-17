@@ -3,7 +3,7 @@
 
 prefix      = "tlead"
 environment = "prod"
-location    = "westeurope"
+location    = "swedencentral"
 
 # Created by bootstrap/terraform and shared/terraform.
 resource_group_name          = "tlead-prod-rg"

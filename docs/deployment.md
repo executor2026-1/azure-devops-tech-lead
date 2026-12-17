@@ -33,7 +33,7 @@ path.
 | `TF_PROD_RESOURCE_GROUP` | `tlead-prod-rg` | `bootstrap` output |
 | `TF_SHARED_RESOURCE_GROUP` | `tlead-shared-rg` | `bootstrap` output |
 | `TF_PREFIX` | `tlead` (optional, default in workflow) | team convention |
-| `AZURE_LOCATION` | `westeurope` (optional) | team convention |
+| `AZURE_LOCATION` | `swedencentral` (optional, fallback in workflows) | eligible region: West Europe is closed to new subscriptions (`aka.ms/locationineligible`) |
 | `TF_ACR_NAME` | `tleadacr` (optional) | `shared` output |
 
 None of these are secrets. There are **no repository secrets** in this design —

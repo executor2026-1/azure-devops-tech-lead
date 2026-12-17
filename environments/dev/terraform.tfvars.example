@@ -2,7 +2,7 @@
 
 prefix      = "tlead"
 environment = "dev"
-location    = "westeurope"
+location    = "swedencentral"
 
 # Created by bootstrap/terraform and shared/terraform.
 resource_group_name           = "tlead-dev-rg"
