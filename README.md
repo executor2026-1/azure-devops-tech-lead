@@ -195,7 +195,7 @@ GitHub Actions job ──(id-token: write)──► github.com OIDC ──► En
 
 | Identity | `sub` claim | Control-plane access |
 | --- | --- | --- |
-| plan | `repo:<owner>@<owner_id>/<repo>@<repo_id>:pull_request` | `Reader` on 3 RGs; `Storage Blob Data Contributor` on state containers |
+| plan | `repo:<owner>@<owner_id>/<repo>@<repo_id>:pull_request` | `Reader` on 3 RGs; custom `tlead-container-app-secrets-reader` (one action: `listSecrets`) on `tlead-dev-rg` and `tlead-prod-rg`; `Storage Blob Data Contributor` on state containers |
 | dev | `repo:<owner>@<owner_id>/<repo>@<repo_id>:environment:dev` | `Contributor` + RBAC admin on `tlead-dev-rg` |
 | prod | `repo:<owner>@<owner_id>/<repo>@<repo_id>:environment:prod` | `Contributor` + RBAC admin on `tlead-prod-rg` |
 
@@ -229,8 +229,10 @@ Detailed in [`docs/security.md`](docs/security.md). Summary:
 3. Actions → `Terraform Apply (prod)` → Run workflow on `main`.
 4. `verify` job resolves and validates the plan for the current tree and prints it.
 5. Approve the `prod` environment deployment as the required reviewer.
-6. `apply` re-validates and applies the exact plan, then runs a smoke check
-   (`provisioningState == Succeeded`).
+6. `apply` re-validates and applies the exact plan, then runs a smoke check:
+   latest revision is the ready revision, `runningState=Running`,
+   `healthState=Healthy`, and the public endpoint stops returning 5xx
+   (`scripts/smoke-check.sh`).
 
 Rollback is a revert PR, or `az containerapp revision activate` for a bad image.
 `terraform destroy` is not part of any workflow.

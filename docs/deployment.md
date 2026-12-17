@@ -132,6 +132,11 @@ the merged PR by comparing git trees, and applies it. PROD is untouched.
 2. `apply` — declares `environment: prod`, so GitHub blocks it until the
    required reviewer approves. Then it re-verifies the artifact and applies it.
 
+Both apply workflows finish with `scripts/smoke-check.sh`: the latest revision
+must be the ready revision with `runningState=Running` and
+`healthState=Healthy`, and an external endpoint must return a non-5xx response.
+`provisioningState=Succeeded` alone is not treated as a successful deployment.
+
 Why manual: an infrastructure change to production must be a decision someone
 takes, not a side effect of a merge. The approval is the same decision, made
 with the plan in front of the reviewer.

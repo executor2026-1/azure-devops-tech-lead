@@ -56,3 +56,8 @@ yet in the shared registry, set the repository variable
 `DEV_CONTAINER_IMAGE` to a full public placeholder reference (no registry
 credentials are configured for images outside the shared ACR). Remove the
 override once CI publishes a real image to `tleadacr.azurecr.io`.
+
+The default `target_port` for DEV is `80` because the placeholder sample image
+listens on 80. Set it to the port your API actually listens on (commonly `8080`)
+when the real image is wired in — the Container Apps ingress target port must
+match, otherwise the revision never becomes ready.

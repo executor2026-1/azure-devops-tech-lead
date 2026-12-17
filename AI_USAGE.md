@@ -78,6 +78,14 @@ of the record; the originals are the conversation history):
 9. *"Yes, apply and migrate (recommended)"* — explicit approval to create the
    per-environment state containers, switch state RBAC to container scope, grant
    the operator access to `tfstate-shared`, and migrate `shared` state into it.
+10. *"Yes, merge PR #1 (recommended)"* — explicit approval to merge the pull
+    request into `main`, which triggered the DEV apply workflow.
+11. *"Yes, register Microsoft.App (recommended)"* — explicit approval to
+    register the missing resource provider in the subscription after the first
+    DEV apply failed with `MissingSubscriptionRegistration`.
+12. *"Yes, create the custom role (recommended)"* — explicit approval to add
+    the one-action `tlead-container-app-secrets-reader` role definition and
+    assign it to the plan identity on the DEV/PROD resource groups.
 
 Prompts that will be needed for the remaining work (for example the PR review,
 which requires the real PR URL) are **not** listed here, because they have not
@@ -107,6 +115,8 @@ watch for, not to discredit the tooling.
 | 14 | Bootstrap federated credentials used the legacy OIDC subject `repo:<org>/<repo>:...`, but the recreated repository (after 2026-07-15) emits immutable subjects with owner/repo IDs | First real CI plan run failed at `azure/login` with `AADSTS700213` showing the subject `repo:owner@id/repo@id:...` | Added `github_owner_id`/`github_repository_id` and immutable subject formatting; updated the 3 credentials in Azure |
 | 15 | `azurerm_storage_blob` with `source_content = ""` planned to replace `shared.tfstate` after the shared root wrote its state, risking destruction of live state | Detected by inspecting the bootstrap plan before apply (`replace_paths: content_md5`), never applied | Added `lifecycle` `ignore_changes = [content_md5, content_type, size]` and `prevent_destroy = true` on state blobs; re-planned to 3 credential updates only |
 | 16 | Assumed blob-scoped `Storage Blob Data Contributor` would let the azurerm backend operate on a single state blob | First real CI plan run authenticated via OIDC and then failed in `terraform init` with `403 AuthorizationPermissionMismatch` on `listing blobs`: the backend lists the container during init | Replaced blob-scoped RBAC with one dedicated state container per root (`tfstate-dev`, `tfstate-prod`, `tfstate-shared`; `tfstate` for bootstrap), container-scoped roles, removed the obsolete blob resources from bootstrap state without deleting data, migrated `shared` state with `terraform init -migrate-state`, and re-verified `No changes` |
+| 17 | DEV used the module default `target_port = 8080` with the public placeholder image, which listens on 80; the smoke check only asserted `provisioningState == Succeeded` | After the first successful DEV apply the Container App was `Succeeded` but the revision stayed `Activating`, startup probes failed, and the public URL returned 504; the weak smoke check still passed | Changed the DEV default target port to 80 for the placeholder image, documented the real-port requirement, and replaced the smoke check with `scripts/smoke-check.sh` (ready revision, `Running`, `Healthy`, non-5xx endpoint). A first version of the script read only the first line of a multi-value `az -o tsv` query and was corrected before commit |
+| 18 | Assumed the read-only plan identity (`Reader` on the resource groups) could refresh a deployed Container App | The next PR plan failed with `Error: retrieving secrets for Container App ... listSecrets`: the azurerm provider calls `listSecrets` during refresh even when no secrets are configured | Added a subscription-scoped custom role definition with only `Microsoft.App/containerApps/listSecrets/action` and assigned it to the plan identity on DEV/PROD RGs. Rejected the broader `Container Apps Operator` role because its wildcard also grants log streaming and exec |
 
 What was **not** mismanaged: no validation result was fabricated. The commands
 in `README.md` §13 were actually executed; the first real deployment (bootstrap,
