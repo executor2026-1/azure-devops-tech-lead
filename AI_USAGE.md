@@ -8,11 +8,13 @@ defect has been invented for illustration.
 
 | Tool | Model | Where it was used | What it could not do |
 | --- | --- | --- | --- |
-| OpenCode (terminal coding agent) | DeepSeek V4.1 Flash Free | Whole implementation: reading `AGENTS.md`, designing the architecture, writing Terraform modules and root configurations, writing the four GitHub Actions workflows and helper scripts, writing documentation, running local validation | No Azure credentials, no GitHub API write access to the client's repository: no `terraform plan/apply`, no resource creation, no commits or pushes |
+| OpenCode (terminal coding agent) | DeepSeek V4.1 Flash Free | Whole implementation: reading `AGENTS.md`, designing the architecture, writing Terraform modules and root configurations, writing the four GitHub Actions workflows and helper scripts, writing documentation, running local validation. Later deployment session: inspecting the local Azure CLI session and real Terraform plans, running bootstrap/shared applies **only after explicit per-step user approval**, diagnosing provider/CI errors, preparing the first DEV pull request | Could not initiate Azure login on its own; never allowed to apply, merge or destroy without explicit user authorization; never saw state files or secret values; PROD not applied |
 
-No other AI tool was used for this delivery. No client data, credential,
-subscription identifier or secret was given to any AI tool — the prompt contained
-only the assignment text and technology choices.
+No other AI tool was used for this delivery. During the deployment stage the
+agent used the operator's existing Azure CLI and GitHub CLI sessions on the
+workstation. Subscription, tenant, repository and OIDC client IDs appeared in
+tool output (they are identifiers, not secrets). No client secret, access token,
+Terraform state file content or Key Vault secret was sent to the model.
 
 ## 2. What AI assisted with
 
@@ -23,7 +25,9 @@ only the assignment text and technology choices.
 | Terraform modules and roots | Full implementation | Reviewed the design decisions (ADR-004 deviation) |
 | GitHub Actions workflows | Full implementation incl. plan-integrity gates | Reviewed the PROD protection model |
 | Local validation | Ran `fmt`, `init -backend=false`, `validate`, Checkov, script tests | No Azure validation possible in this environment |
-| Documentation | Drafted all Markdown | To be reviewed before delivery to the client |
+| Documentation | Drafted all Markdown | Reviewed/tracked against the real repository and deployment evidence |
+| First real deployment | Prepared gitignored tfvars/backend, reviewed plans, executed bootstrap and shared applies after explicit approval, diagnosed provider/CI errors | Approved each apply step, selected `swedencentral` after West Europe returned `RequestDisallowedByAzure`, approved GitHub repository variables and federated credential update |
+| CI failure diagnosis | Read the failed plan run log, identified immutable OIDC subject format for a repository created after 2026-07-15 | Confirmed the cause against GitHub/Microsoft documentation and approved the credential update |
 
 AI acted as an implementation accelerator on a design that was explicitly
 approved in conversation. The security-relevant decisions (OIDC trust subjects,
@@ -56,6 +60,21 @@ of the record; the originals are the conversation history):
    — the three clarifications became ADR-004, ADR-005 and the gate table in
    `docs/deployment.md`.
 3. *"implement"* — execution of the approved plan.
+4. *"Yes, apply bootstrap (recommended)"* — explicit approval to apply the
+   32-resource bootstrap plan to the real Azure subscription. The apply stopped
+   on the West Europe region restriction; the remaining resources were applied
+   after the next approval below.
+5. *"Sweden Central (recommended)"* — chosen replacement region for the state
+   storage account and all workload resources. Resource groups already created
+   in `westeurope` were kept (their location is metadata only).
+6. *"Yes, apply shared (recommended)"* — explicit approval for the shared root
+   plan (ACR `tleadacr`, DEV/PROD runtime managed identities, `AcrPull` grants).
+7. *"Yes, set the variables (recommended)"* — explicit approval to set the
+   GitHub repository variables and to add the optional `DEV_CONTAINER_IMAGE` /
+   `PROD_CONTAINER_IMAGE` override to the plan workflow.
+8. *"Yes, update credentials (recommended)"* — explicit approval to apply the
+   bootstrap plan that changed the three federated identity credentials to the
+   immutable OIDC subject format.
 
 Prompts that will be needed for the remaining work (for example the PR review,
 which requires the real PR URL) are **not** listed here, because they have not
@@ -77,10 +96,19 @@ watch for, not to discredit the tooling.
 | 6 | Assumed `terraform plan` output was safe to print in CI logs | Reviewed while writing the plan workflow: Terraform renders sensitive attribute values in plan output | Plan output is redirected to a file; only error lines are printed; the PR comment contains addresses and actions only |
 | 7 | First Checkov run produced 19 findings; the initial instinct was to add a global skip list | Ran Checkov locally, read every check's implementation, classified them | One real defect fixed in code (Key Vault purge protection was `false` in DEV), the remaining 18 documented as inline suppressions with reasons plus a risk register |
 | 8 | Referenced a non-existent version constraint assumption (`~> 4.81` while the installed provider resolved to 5.x) | The same `terraform init` output as #2 forced a check of the actual registry versions | Versions verified against the provider registry before pinning |
+| 9 | Defaulted everything to `westeurope`, which is closed to new subscriptions (`aka.ms/locationineligible`) | The first real bootstrap apply returned `403 RequestDisallowedByAzure` on the state storage account; the Microsoft troubleshooting page confirmed the cause | Added `state_location`, reused existing resource groups in `westeurope`, moved workload roots and workflow fallbacks to `swedencentral` |
+| 10 | Bootstrap provider used key-based auth for storage data-plane calls while `shared_access_key_enabled = false` | Interrupted bootstrap apply: `403 KeyBasedAuthenticationNotPermitted` while waiting for the Blob Service | Set `storage_use_azuread = true` in the bootstrap `azurerm` provider |
+| 11 | Used `azurerm_storage_blob.*.id` as an Azure RBAC scope for blob-level state permissions | `terraform apply` failed with `404 MissingSubscription`; the ID turned out to be a data-plane URL, not an ARM resource ID | Compose the ARM blob scope from the storage account ID, container name and blob name |
+| 12 | Used deprecated `storage_account_name`/`storage_container_name` on container/blob resources | `terraform plan` deprecation warnings in azurerm 4.x | Replaced with `storage_account_id` / `storage_container_id` |
+| 13 | Plan workflow always set `image_tag` to the PR head SHA, producing a non-existent `tleadacr.azurecr.io/api:<sha>` for the first DEV deploy | Detected while preparing the first real DEV plan because no application image exists in ACR yet | Added optional `DEV_CONTAINER_IMAGE`/`PROD_CONTAINER_IMAGE` repository variables passed as `TF_VAR_container_image`; unset keeps the old ACR behaviour |
+| 14 | Bootstrap federated credentials used the legacy OIDC subject `repo:<org>/<repo>:...`, but the recreated repository (after 2026-07-15) emits immutable subjects with owner/repo IDs | First real CI plan run failed at `azure/login` with `AADSTS700213` showing the subject `repo:owner@id/repo@id:...` | Added `github_owner_id`/`github_repository_id` and immutable subject formatting; updated the 3 credentials in Azure |
+| 15 | `azurerm_storage_blob` with `source_content = ""` planned to replace `shared.tfstate` after the shared root wrote its state, risking destruction of live state | Detected by inspecting the bootstrap plan before apply (`replace_paths: content_md5`), never applied | Added `lifecycle` `ignore_changes = [content_md5, content_type, size]` and `prevent_destroy = true` on state blobs; re-planned to 3 credential updates only |
 
 What was **not** mismanaged: no validation result was fabricated. The commands
-in `README.md` §13 were actually executed, and `terraform plan/apply` are
-explicitly reported as not executed.
+in `README.md` §13 were actually executed; the first real deployment (bootstrap,
+shared) was run only after explicit approval, and failed steps/errors are recorded
+above. `terraform destroy` was never executed, and the dangerous state-blob
+replacement plan (#15) was rejected before apply.
 
 ## 5. Human review requirements
 
