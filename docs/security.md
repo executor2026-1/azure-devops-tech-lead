@@ -47,12 +47,14 @@ environment that carries the required reviewer.
   `pull_request_target`.
 - Branch protection on `main`: required review, required status checks
   (`Terraform Validate`, `Terraform Plan`), no rebase merge, no direct pushes.
-- **The repository is public**, so fork PRs are possible. Keep GitHub's
-  default *"Require approval for all outside collaborators"* setting under
-  Actions → General, so no fork workflow runs without a maintainer approving it.
-  Fork jobs run with a read-only `GITHUB_TOKEN`, never repository variables, and
-  must not be given `id-token: write`. The plan identity's trust subject
-  (`pull_request`) is read-only at the Azure control plane in any case.
+- **The repository is public**, so fork PRs are possible. The Actions approval
+  policy is currently `first_time_contributors` (verified: `GET
+  /repos/<repo>/actions/permissions/fork-pr-contributor-approval`); changing it
+  to `all_external_contributors` is recommended so no fork workflow runs without
+  a maintainer approving it (`WORK_PLAN.md` T18). Fork jobs run with a read-only
+  `GITHUB_TOKEN`, never repository variables, and must not be given
+  `id-token: write`. The plan identity's trust subject (`pull_request`) is
+  read-only at the Azure control plane in any case.
 
 ## 3. Terraform state protection
 

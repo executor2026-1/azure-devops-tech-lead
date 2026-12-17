@@ -363,6 +363,25 @@ the one who dispatched the deploy.
 
 ---
 
+## T18 — Tighten fork-PR approval for the public repository (P1, A, 0.1 day)
+
+**Description.** The repository is public, so fork PRs are possible. The Actions
+approval policy is currently `first_time_contributors` (verified through the
+API); it should be `all_external_contributors` so no outside fork can run a
+workflow without a maintainer approving it.
+
+**Depends on:** nothing (repository admin rights).
+
+**Expected outcome.** Any fork PR workflow requires maintainer approval.
+
+**Acceptance criteria.**
+- `gh api /repos/<repo>/actions/permissions/fork-pr-contributor-approval` reports
+  `approval_policy: all_external_contributors`.
+- A fork PR is confirmed to wait for approval before any job runs.
+- `docs/security.md` §2 updated to the verified setting.
+
+---
+
 ## Sequencing
 
 ```
