@@ -84,11 +84,14 @@ The gate therefore guarantees a deliberate, explicit approval step and an
 deployment. Enable `prevent_self_review` as soon as the second engineer has write
 access — that turns it into a true second-person control (`WORK_PLAN.md` T17).
 
-Making the repository public also means the full commit history, including the
-commit author email and `AGENTS.md`, is publicly readable. Nothing sensitive was
-ever committed (verified by scanning every revision for state/variable/backend
-files, private keys and credential-shaped strings), but the exposure is a fact
-worth knowing.
+The repository is public: the commit history and `AGENTS.md` are publicly
+readable. Commit author and committer metadata uses the GitHub noreply address
+`369106071+executor2026-1@users.noreply.github.com`. The original author email
+was scrubbed by rewriting every commit and recreating the repository; the old
+commit SHAs are no longer resolvable. Nothing sensitive was ever committed
+(verified by scanning every revision for state/variable/backend files, private
+keys and credential-shaped strings). The local clone sets `user.email` to the
+noreply address; set it in any fresh clone before committing.
 
 ### Branch protection / ruleset on `main`
 

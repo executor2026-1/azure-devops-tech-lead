@@ -152,7 +152,7 @@ the hardening backlog (`WORK_PLAN.md`).
 | `Contributor` on the environment RG includes delete | A compromised PROD pipeline could delete PROD resources | Environment approval, branch protection, backup/DR on the backlog |
 | GitHub Environment approval is not a PR review | Reviewers could approve without reading the plan | The apply job prints the plan summary; the runbook requires the approver to be the second engineer |
 | `prevent_self_review` disabled on `prod` | The single collaborator can approve their own deployment; the approval is deliberate but not a second pair of eyes | Enable it once the second engineer has write access (`WORK_PLAN.md` T17) |
-| Repository is public | Full commit history, author email and `AGENTS.md` are publicly readable; Azure details (no IDs or secrets are committed) are visible | Verified no secrets in any revision; switch back to private and re-apply the environment rules if the client requires confidentiality |
+| Repository is public | Full commit history and `AGENTS.md` are publicly readable; Azure details (no IDs or secrets are committed) are visible | Verified no secrets in any revision; commit author/committer emails were rewritten to the GitHub noreply address; switch back to private and re-apply the environment rules if the client requires confidentiality |
 
 ## 8. What this repository does **not** claim
 
