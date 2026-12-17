@@ -23,6 +23,17 @@ resource "azurerm_container_app_environment" "this" {
   resource_group_name        = var.resource_group_name
   log_analytics_workspace_id = var.log_analytics_workspace_id
   tags                       = var.tags
+
+  # Azure creates the default Consumption profile even when no workload_profile
+  # block is configured, and the provider then plans to remove it on every run.
+  # Declaring the Consumption profile explicitly matches what Azure returns.
+  # minimum_count/maximum_count are intentionally omitted: they are not
+  # supported for Consumption profiles and the API always returns 0, which
+  # would itself cause drift.
+  workload_profile {
+    name                  = "Consumption"
+    workload_profile_type = "Consumption"
+  }
 }
 
 resource "azurerm_container_app" "this" {
